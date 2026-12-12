@@ -15,6 +15,13 @@ public partial class MainWindow : Window
     readonly Dictionary<int, HotkeyBox> _boxes = [];
     bool _loading = true;
 
+    // Navigation order (left column)
+    public const int NavProfiles = 0, NavLayout = 1, NavGames = 2, NavMonitors = 3, NavCursor = 4, NavOled = 5, NavSettings = 6;
+    readonly FrameworkElement[] _pages;
+    readonly LayoutPage _layoutPage;
+    readonly GamesPage _gamesPage;
+    readonly MonitorsPage _monitorsPage;
+
     public MainWindow()
     {
         InitializeComponent();
@@ -36,6 +43,15 @@ public partial class MainWindow : Window
         SetupKey(BlackoutKey, App.HkBlackout, () => S.BlackoutHotkey, k => S.BlackoutHotkey = k);
         SetupKey(IdleKey, App.HkIdleBlackout, () => S.IdleBlackoutToggleHotkey, k => S.IdleBlackoutToggleHotkey = k);
         SetupKey(TaskbarKey, App.HkTaskbar, () => S.TaskbarToggleHotkey, k => S.TaskbarToggleHotkey = k);
+        _layoutPage = new LayoutPage(this) { Visibility = Visibility.Collapsed };
+        _gamesPage = new GamesPage(this) { Visibility = Visibility.Collapsed };
+        _monitorsPage = new MonitorsPage(this) { Visibility = Visibility.Collapsed };
+        Pages.Children.Add(_layoutPage);
+        Pages.Children.Add(_gamesPage);
+        Pages.Children.Add(_monitorsPage);
+        _pages = [PageProfiles, _layoutPage, _gamesPage, _monitorsPage, PageCursor, PageOled, PageSettings];
+        BuildOledExtras();
+
         LoadOled();
         UpdateModeDesc();
 
@@ -267,9 +283,11 @@ public partial class MainWindow : Window
 
     void NewName_KeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) SaveNew_Click(sender, e); }
 
+    void Arrange_Click(object sender, RoutedEventArgs e) => SelectPage(NavLayout);
+
     // ================================================================ hotkeys
 
-    void SetupKey(HotkeyBox box, int id, Func<Hotkey?> get, Action<Hotkey?> set)
+    public void SetupKey(HotkeyBox box, int id, Func<Hotkey?> get, Action<Hotkey?> set)
     {
         box.Hotkey = get();
         _boxes[id] = box;
@@ -297,6 +315,8 @@ public partial class MainWindow : Window
         if (exceptId != App.HkBlackout && hk.SameAs(S.BlackoutHotkey)) return "black out now";
         if (exceptId != App.HkIdleBlackout && hk.SameAs(S.IdleBlackoutToggleHotkey)) return "idle black-out";
         if (exceptId != App.HkTaskbar && hk.SameAs(S.TaskbarToggleHotkey)) return "the taskbar";
+        if (exceptId != App.HkHdr && hk.SameAs(S.HdrHotkey)) return "HDR on/off";
+        if (exceptId != App.HkGameHdr && hk.SameAs(S.GameHdrHotkey)) return "game HDR";
         for (int i = 0; i < S.Profiles.Count; i++)
             if (exceptId != App.HkProfileBase + i && hk.SameAs(S.Profiles[i].Hotkey)) return $"\"{S.Profiles[i].Name}\"";
         return null;
@@ -386,6 +406,7 @@ public partial class MainWindow : Window
         IdleMinutes.SelectedIndex = idx < 0 ? IdleMinutes.Items.Count - 1 : idx;
         try { TaskbarToggle.IsChecked = Core.Taskbar.AutoHide; } catch { }
         BuildScreenChecks();
+        LoadOledExtras();
     }
 
     void BuildScreenChecks()
@@ -540,12 +561,9 @@ public partial class MainWindow : Window
 
     void Nav_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (PageProfiles == null) return;
-        PageProfiles.Visibility = Nav.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-        PageCursor.Visibility = Nav.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-        PageOled.Visibility = Nav.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
-        PageSettings.Visibility = Nav.SelectedIndex == 3 ? Visibility.Visible : Visibility.Collapsed;
-        if (Nav.SelectedIndex == 2) { _loading = true; LoadOled(); _loading = false; }
-        if (Nav.SelectedIndex == 1) Dispatcher.BeginInvoke(DrawDiagram, System.Windows.Threading.DispatcherPriority.Loaded);
+        if (_pages == null) return;
+        for (int i = 0; i < _pages.Length; i++) _pages[i].Visibility = Nav.SelectedIndex == i ? Visibility.Visible : Visibility.Collapsed;
+        if (Nav.SelectedIndex == NavOled) { _loading = true; LoadOled(); _loading = false; }
+        if (Nav.SelectedIndex == NavCursor) Dispatcher.BeginInvoke(DrawDiagram, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 }

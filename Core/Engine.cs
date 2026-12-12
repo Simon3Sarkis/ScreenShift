@@ -9,9 +9,11 @@ namespace ScreenShift.Core;
 /// the low-level mouse hook, and the tray icon. Keeping these off the UI thread means the
 /// mouse never stutters while the settings window is rendering or a display switch is running.
 /// </summary>
+public enum TrayClick { Left, Right, Double }
+
 public static unsafe class Engine
 {
-    public const string WindowClass = "ScreenShift.Engine.v1";
+    public static readonly string WindowClass = SettingsStore.Dev ? "ScreenShift.Engine.dev" : "ScreenShift.Engine.v1";
     public const uint MsgShowMain = WM_APP + 5;
     const uint MsgSetHotkeys = WM_APP + 1, MsgBridge = WM_APP + 2, MsgRefresh = WM_APP + 3, MsgTray = WM_APP + 10, MsgTrayTip = WM_APP + 11,
         MsgBlackoutConfig = WM_APP + 12, MsgBlackoutToggle = WM_APP + 13;
@@ -34,7 +36,7 @@ public static unsafe class Engine
 
     // Events raised on the ENGINE thread. Subscribers must marshal to the UI thread.
     public static event Action<int>? HotkeyPressed;
-    public static event Action<POINT, bool>? TrayActivated;   // anchor, isDoubleClick
+    public static event Action<POINT, TrayClick>? TrayActivated;
     public static event Action? DisplaysChanged;
     public static event Action? ShowMainRequested;
 
@@ -65,14 +67,17 @@ public static unsafe class Engine
     }
 
     /// <summary>Applies OLED black-out settings (thread-safe).</summary>
-    public static void ConfigureBlackout(bool idleEnabled, int minutes, IEnumerable<string> monitors, bool skipWhenBusy)
+    public static void ConfigureBlackout(bool idleEnabled, int minutes, IEnumerable<string> monitors, bool skipWhenBusy, bool sleepMode)
     {
-        Blackout.Configure(idleEnabled, minutes, monitors, skipWhenBusy);
+        Blackout.Configure(idleEnabled, minutes, monitors, skipWhenBusy, sleepMode);
         if (_hwnd != 0) PostMessageW(_hwnd, MsgBlackoutConfig, 0, 0);
     }
 
     /// <summary>Blacks out the chosen screens now, or wakes them if they already are.</summary>
     public static void ToggleBlackout() { if (_hwnd != 0) PostMessageW(_hwnd, MsgBlackoutToggle, 0, 0); }
+
+    /// <summary>Turns every screen off (display sleep). Input wakes them.</summary>
+    public static void SleepDisplays() { if (_hwnd != 0) PostMessageW(_hwnd, 0x0112 /*WM_SYSCOMMAND*/, 0xF170 /*SC_MONITORPOWER*/, 2 /*off*/); }
 
     public static void RefreshLayout() { if (_hwnd != 0) PostMessageW(_hwnd, MsgRefresh, 0, 0); }
 
@@ -184,10 +189,12 @@ public static unsafe class Engine
             case MsgTray:
                 int ev2 = LoWord(l);
                 var anchor = new POINT(LoWord(w), HiWord(w));
-                if (ev2 is (int)NIN_SELECT or (int)NIN_KEYSELECT or (int)WM_CONTEXTMENU)
-                    TrayActivated?.Invoke(anchor, false);
+                if (ev2 is (int)NIN_SELECT or (int)NIN_KEYSELECT)
+                    TrayActivated?.Invoke(anchor, TrayClick.Left);
+                else if (ev2 == (int)WM_CONTEXTMENU)
+                    TrayActivated?.Invoke(anchor, TrayClick.Right);
                 else if (ev2 == (int)WM_LBUTTONDBLCLK)
-                    TrayActivated?.Invoke(anchor, true);
+                    TrayActivated?.Invoke(anchor, TrayClick.Double);
                 return true;
 
             case MsgShowMain:

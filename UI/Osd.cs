@@ -14,6 +14,8 @@ public static class Osd
     public const string Display = "", Check = "", Error = "", Mouse = "", Undo = "";
     public const string Moon = "", Taskbar = "";
 
+    public const string Hdr = "\uE706", Game = "\uE7FC", Screensaver = "\uE8B9", Sleep = "\uE7E8", Brightness = "\uE706", Input = "\uE8AF", Audio = "\uE767";
+
     static Window? _win;
     static TextBlock? _icon, _text;
     static DispatcherTimer? _timer;

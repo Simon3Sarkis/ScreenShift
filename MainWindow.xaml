@@ -20,6 +20,18 @@
                     <TextBlock Text="Display profiles" Margin="14,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE70F;" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" />
+                    <TextBlock Text="Arrange displays" Margin="14,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE7FC;" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" />
+                    <TextBlock Text="Games &amp; HDR" Margin="14,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE706;" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" />
+                    <TextBlock Text="Monitor controls" Margin="14,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal">
                     <TextBlock Text="&#xE962;" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" />
                     <TextBlock Text="Cursor alignment" Margin="14,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
@@ -36,7 +48,7 @@
 
         <!-- Content -->
         <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="28,14,36,28">
-            <Grid MaxWidth="1000" HorizontalAlignment="Stretch">
+            <Grid x:Name="Pages" MaxWidth="1000" HorizontalAlignment="Stretch">
 
                 <!-- ============ PROFILES ============ -->
                 <StackPanel x:Name="PageProfiles">
@@ -58,6 +70,8 @@
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBox x:Name="NewName" Width="180" VerticalAlignment="Center" KeyDown="NewName_KeyDown"
                                          ToolTip="Name for the new profile" />
+                                <Button Content="Arrange…" Margin="8,0,0,0" Height="32" Click="Arrange_Click"
+                                        ToolTip="Turn screens on or off, move them, change resolution, scaling and color" />
                                 <Button Content="Save as profile" Margin="8,0,0,0" MinWidth="120" Height="32"
                                         Style="{DynamicResource AccentButtonStyle}" Click="SaveNew_Click" />
                             </StackPanel>
@@ -68,7 +82,7 @@
                     <StackPanel x:Name="ProfileList" />
                     <Border x:Name="EmptyState" Style="{StaticResource Card}" Visibility="Collapsed">
                         <TextBlock Style="{StaticResource CardDesc}" VerticalAlignment="Center" FontSize="13"
-                                   Text="No profiles yet. Arrange your displays in Windows Settings (resolution, refresh rate, HDR, which screens are on), then press 'Save as profile'. Repeat for each setup, then give each profile a shortcut." />
+                                   Text="No profiles yet. Set your screens up on the 'Arrange displays' page (or in Windows Settings): which screens are on, where they sit, resolution, refresh rate, HDR and color. Then press 'Save as profile'. Repeat for each setup, then give each profile a shortcut." />
                     </Border>
 
                     <TextBlock Style="{StaticResource SectionHeader}" Text="Shortcuts" />
@@ -267,6 +281,8 @@
                             </StackPanel>
                         </Grid>
                     </Border>
+
+                    <StackPanel x:Name="OledExtras" />
 
                     <TextBlock Style="{StaticResource SectionHeader}" Text="Taskbar" />
                     <Border Style="{StaticResource Card}">

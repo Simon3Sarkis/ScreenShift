@@ -16,7 +16,7 @@ public static unsafe class Blackout
     const int IdlePollMs = 1000, ActivePollMs = 100, FadeMs = 900, GraceMs = 900;
 
     // Configuration: written from the UI thread, read on the engine thread.
-    static volatile bool _idleEnabled, _skipWhenBusy = true;
+    static volatile bool _idleEnabled, _skipWhenBusy = true, _sleepMode;
     static volatile int _timeoutMs = 5 * 60_000;
     static volatile string[] _monitors = [];   // device paths; empty = every screen
 
@@ -32,8 +32,9 @@ public static unsafe class Blackout
 
     public static bool IsActive => _windows.Count > 0;
 
-    public static void Configure(bool idleEnabled, int minutes, IEnumerable<string> monitors, bool skipWhenBusy)
+    public static void Configure(bool idleEnabled, int minutes, IEnumerable<string> monitors, bool skipWhenBusy, bool sleepMode)
     {
+        _sleepMode = sleepMode;
         _idleEnabled = idleEnabled;
         _timeoutMs = Math.Clamp(minutes, 1, 240) * 60_000;
         _monitors = monitors.ToArray();
@@ -90,6 +91,12 @@ public static unsafe class Blackout
             return;
         }
         _triggeredFor = act;   // one black-out per idle period
+        if (_sleepMode)
+        {
+            Log.Write($"Idle {idle / 60_000} min: turning screens off");
+            Engine.SleepDisplays();
+            return;
+        }
         Show(fade: true, reason: $"idle {idle / 60_000} min");
     }
 

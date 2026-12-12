@@ -69,6 +69,48 @@ public sealed class Profile
     public List<AdapterRef> Adapters { get; set; } = [];
     public List<MonitorRef> Monitors { get; set; } = [];
     public DateTime Saved { get; set; } = DateTime.Now;
+
+    // Extras applied together with the layout (all optional)
+    /// <summary>Driver color settings per screen (bit depth, RGB/YCbCr, full/limited range).</summary>
+    public List<ColorSetting> Colors { get; set; } = [];
+    /// <summary>Sound output to switch to, by Windows endpoint ID. Null = leave sound alone.</summary>
+    public string? AudioDeviceId { get; set; }
+    public string? AudioDeviceName { get; set; }
+    /// <summary>Taskbar auto-hide to set with this profile. Null = leave it alone.</summary>
+    public bool? TaskbarAutoHide { get; set; }
+    /// <summary>Apply this profile by itself when exactly its screens become connected (dock, TV switched on).</summary>
+    public bool AutoApplyWhenConnected { get; set; }
+}
+
+/// <summary>Color output of one screen, set through the graphics driver.</summary>
+public sealed class ColorSetting
+{
+    public string DevicePath { get; set; } = "";
+    public string Name { get; set; } = "";
+    public ColorFormat Format { get; set; } = ColorFormat.Auto;
+    public ColorRange Range { get; set; } = ColorRange.Auto;
+    public ColorDepth Depth { get; set; } = ColorDepth.Auto;
+    public bool IsDefault => Format == ColorFormat.Auto && Range == ColorRange.Auto && Depth == ColorDepth.Auto;
+}
+
+public enum ColorFormat { Auto, Rgb, YCbCr444, YCbCr422, YCbCr420 }
+public enum ColorRange { Auto, Full, Limited }
+public enum ColorDepth { Auto, Bpc6, Bpc8, Bpc10, Bpc12, Bpc16 }
+
+/// <summary>A game (or any app): what to do while it runs.</summary>
+public sealed class GameRule
+{
+    /// <summary>File name of the exe, e.g. "Cyberpunk2077.exe". Matched without case.</summary>
+    public string Exe { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Path { get; set; }
+    public bool Hdr { get; set; } = true;
+    /// <summary>Profile to switch to while it runs (switches back afterwards). Null = keep the layout.</summary>
+    public string? ProfileId { get; set; }
+    public bool Enabled { get; set; } = true;
+    /// <summary>Added automatically the first time it ran fullscreen.</summary>
+    public bool Learned { get; set; }
+    public DateTime Added { get; set; } = DateTime.Now;
 }
 
 public enum BridgeMode { Proportional = 0, ScaledTop = 1, ScaledCenter = 2, ScaledBottom = 3 }
@@ -99,6 +141,26 @@ public sealed class AppSettings
     public Hotkey? BlackoutHotkey { get; set; }
     public Hotkey? IdleBlackoutToggleHotkey { get; set; }
     public Hotkey? TaskbarToggleHotkey { get; set; }
+    public bool BlackoutSleepsScreens { get; set; }   // turn screens off (display sleep) instead of covering them with black
+
+    // HDR and games
+    public Hotkey? HdrHotkey { get; set; }
+    /// <summary>Master switch: turn HDR on (and switch profiles) while a game from the list runs.</summary>
+    public bool GameHdr { get; set; }
+    /// <summary>Add a game to the list by itself the first time it runs fullscreen.</summary>
+    public bool GameAutoDetect { get; set; } = true;
+    /// <summary>Screens that get HDR for games, by device path. Empty = the main display.</summary>
+    public List<string> GameHdrScreens { get; set; } = [];
+    public List<GameRule> Games { get; set; } = [];
+    /// <summary>Apps never treated as games, even fullscreen (file names).</summary>
+    public List<string> GameIgnore { get; set; } = [];
+    public Hotkey? GameHdrHotkey { get; set; }
+
+    // Windows screensaver (what it was before ScreenShift set the blank one)
+    public string? ScreensaverPrevious { get; set; }
+
+    // Profile switching
+    public bool AutoSwitchOnConnect { get; set; } = true;
 
     public bool AutoCheckUpdates { get; set; } = true;
     public DateTime? LastUpdateCheck { get; set; }
@@ -111,13 +173,21 @@ internal partial class SettingsJson : JsonSerializerContext;
 
 public static class SettingsStore
 {
-    public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ScreenShift");
+    /// <summary>"--dev": a development copy that runs next to the installed app, with its own settings folder, tray icon and mutex.</summary>
+    public static readonly bool Dev = Environment.GetCommandLineArgs().Contains("--dev");
+    static readonly string RealDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ScreenShift");
+    public static readonly string Dir = Dev ? RealDir + "-dev" : RealDir;
     static readonly string FilePath = Path.Combine(Dir, "settings.json");
     static readonly string BackupPath = Path.Combine(Dir, "settings.bak.json");
     static readonly object Gate = new();
 
     public static AppSettings Load()
     {
+        if (Dev && !File.Exists(FilePath) && File.Exists(Path.Combine(RealDir, "settings.json")))
+        {
+            Directory.CreateDirectory(Dir);
+            File.Copy(Path.Combine(RealDir, "settings.json"), FilePath);   // start from a copy of the real profiles
+        }
         foreach (var p in new[] { FilePath, BackupPath })
         {
             try
@@ -127,7 +197,12 @@ public static class SettingsStore
                 var json = bytes.AsSpan();
                 if (json.StartsWith(new byte[] { 0xEF, 0xBB, 0xBF })) json = json[3..];   // tolerate Notepad's UTF-8 BOM
                 var s = JsonSerializer.Deserialize(json, SettingsJson.Default.AppSettings);
-                if (s != null) { s.Profiles ??= []; s.BlackoutMonitors ??= []; return s; }
+                if (s != null)
+                {
+                    s.Profiles ??= []; s.BlackoutMonitors ??= []; s.Games ??= []; s.GameIgnore ??= []; s.GameHdrScreens ??= [];
+                    foreach (var p0 in s.Profiles) p0.Colors ??= [];
+                    return s;
+                }
             }
             catch (Exception ex) { Log.Write($"Settings load failed ({Path.GetFileName(p)}): {ex.Message}"); }
         }

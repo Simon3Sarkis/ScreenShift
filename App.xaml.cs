@@ -10,7 +10,7 @@ namespace ScreenShift;
 
 public partial class App : Application
 {
-    public const int HkCycle = 1, HkBridge = 2, HkEmergency = 3, HkBlackout = 4, HkIdleBlackout = 5, HkTaskbar = 6, HkProfileBase = 100;
+    public const int HkCycle = 1, HkBridge = 2, HkEmergency = 3, HkBlackout = 4, HkIdleBlackout = 5, HkTaskbar = 6, HkHdr = 7, HkGameHdr = 8, HkProfileBase = 100;
 
     public static AppSettings Settings { get; private set; } = new();
     public static App Current2 => (App)Current;
@@ -18,6 +18,7 @@ public partial class App : Application
     Mutex? _single;
     MainWindow? _main;
     TrayFlyout? _flyout;
+    TrayMenu? _menu;
     int _busy;
     bool _settingsLoaded;
     long _flyoutClosedAt;
@@ -37,7 +38,7 @@ public partial class App : Application
             return;
         }
 
-        _single = new Mutex(true, @"Local\ScreenShift.SingleInstance", out bool first);
+        _single = new Mutex(true, SettingsStore.Dev ? @"Local\ScreenShift.SingleInstance.Dev" : @"Local\ScreenShift.SingleInstance", out bool first);
         if (!first)
         {
             var other = Win32.FindWindowW(Engine.WindowClass, null);
@@ -57,7 +58,15 @@ public partial class App : Application
         ApplyTheme();
 
         Engine.HotkeyPressed += id => Dispatcher.BeginInvoke(() => OnHotkey(id));
-        Engine.TrayActivated += (pt, dbl) => Dispatcher.BeginInvoke(() => { if (dbl) ShowMain(); else ToggleFlyout(pt); });
+        Engine.TrayActivated += (pt, click) => Dispatcher.BeginInvoke(() =>
+        {
+            switch (click)
+            {
+                case TrayClick.Double: ShowMain(); break;
+                case TrayClick.Right: ShowMenu(pt); break;
+                default: ToggleFlyout(pt); break;
+            }
+        });
         Engine.DisplaysChanged += () => Dispatcher.BeginInvoke(() => DisplaysChanged?.Invoke());
         Engine.ShowMainRequested += () => Dispatcher.BeginInvoke(ShowMain);
         Engine.Start();
@@ -65,6 +74,8 @@ public partial class App : Application
         ApplyBlackoutSettings();
         RegisterHotkeys();
         UpdateTrayTip();
+        StartGameWatcher();
+        StartConnectWatcher();
 
         bool tray = e.Args.Contains("--tray") || e.Args.Contains("--updated") || (Settings.StartMinimized && Settings.Profiles.Count > 0);
         if (!tray) ShowMain();
@@ -75,6 +86,11 @@ public partial class App : Application
         if (e.Args.Contains("--update-failed")) Osd.Show("The update couldn't be installed, nothing was changed (see log)", Osd.Error, seconds: 5);
         Task.Run(Updater.CleanupOldFiles);
         StartUpdateTimer();
+
+        if (SettingsStore.Dev && e.Args.Contains("--snap"))
+            _ = DevSnap.Run(this, () => { ShowMain(); return _main!; }, i => _main?.SelectPage(i),
+                () => { ShowMenu(Popup.PrimaryCenter()); return _menu!; },
+                () => { ToggleFlyout(Popup.PrimaryCenter()); return _flyout!; });
     }
 
     // ------------------------------------------------------------ updates
@@ -236,14 +252,31 @@ public partial class App : Application
         _main.Activate();
     }
 
-    public void ShowSettingsPage()
+    public void ShowSettingsPage() => ShowPage(ScreenShift.MainWindow.NavSettings);
+
+    public void ShowPage(int page)
     {
         ShowMain();
-        _main?.SelectPage(3);
+        _main?.SelectPage(page);
+    }
+
+    void ShowMenu(POINT anchor)
+    {
+        _flyout?.Hide();
+        _menu ??= new TrayMenu();
+        _menu.IsVisibleChanged -= OnPopupHidden;
+        _menu.IsVisibleChanged += OnPopupHidden;
+        _menu.ShowAt(anchor, BuildTrayMenu);
+    }
+
+    void OnPopupHidden(object? s, System.Windows.DependencyPropertyChangedEventArgs e)
+    {
+        if (s is System.Windows.Window w && !w.IsVisible) TrimMemorySoon();
     }
 
     void ToggleFlyout(POINT anchor)
     {
+        _menu?.Hide();
         if (_flyout?.IsVisible == true) { _flyout.Hide(); return; }
         // Clicking the tray icon while the flyout is open first deactivates (hides) it; don't reopen.
         if (Environment.TickCount64 - _flyoutClosedAt < 350) return;
@@ -280,7 +313,7 @@ public partial class App : Application
         _trimTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(3), DispatcherPriority.Background, (_, _) =>
         {
             _trimTimer!.Stop();
-            if (_main?.IsVisible == true || _flyout?.IsVisible == true) return;
+            if (_main?.IsVisible == true || _flyout?.IsVisible == true || _menu?.IsVisible == true) return;
             GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect(2, GCCollectionMode.Forced, true, true);
             GC.WaitForPendingFinalizers();   // releases OS handles held by finalizable WPF objects
@@ -315,6 +348,8 @@ public partial class App : Application
         if (Settings.BlackoutHotkey != null) list.Add((HkBlackout, Settings.BlackoutHotkey));
         if (Settings.IdleBlackoutToggleHotkey != null) list.Add((HkIdleBlackout, Settings.IdleBlackoutToggleHotkey));
         if (Settings.TaskbarToggleHotkey != null) list.Add((HkTaskbar, Settings.TaskbarToggleHotkey));
+        if (Settings.HdrHotkey != null) list.Add((HkHdr, Settings.HdrHotkey));
+        if (Settings.GameHdrHotkey != null) list.Add((HkGameHdr, Settings.GameHdrHotkey));
         for (int i = 0; i < Settings.Profiles.Count; i++)
             if (Settings.Profiles[i].Hotkey is { } hk) list.Add((HkProfileBase + i, hk));
         Engine.SetHotkeys(list);
@@ -341,7 +376,7 @@ public partial class App : Application
     void UpdateTrayTip()
     {
         var last = Settings.Profiles.FirstOrDefault(p => p.Id == Settings.LastProfileId);
-        Engine.SetTrayTip("ScreenShift" + (last != null ? $" - {last.Name}" : "") + (Settings.CursorBridge ? "" : " (cursor alignment off)")
+        Engine.SetTrayTip((SettingsStore.Dev ? "ScreenShift DEV" : "ScreenShift") + (last != null ? $" - {last.Name}" : "") + (Settings.CursorBridge ? "" : " (cursor alignment off)")
             + (AvailableUpdate != null ? $"\nUpdate available: {AvailableUpdate.Version}" : ""));
     }
 
@@ -357,6 +392,8 @@ public partial class App : Application
             case HkBlackout: Engine.ToggleBlackout(); break;
             case HkIdleBlackout: SetIdleBlackout(!Settings.IdleBlackout); break;
             case HkTaskbar: SetTaskbarAutoHide(!Taskbar.AutoHide); break;
+            case HkHdr: SetHdrNow(!Hdr.AnyOn); break;
+            case HkGameHdr: SetGameHdr(!Settings.GameHdr); break;
             default:
                 int i = id - HkProfileBase;
                 if (i >= 0 && i < Settings.Profiles.Count) _ = ApplyProfile(Settings.Profiles[i]);
@@ -381,7 +418,7 @@ public partial class App : Application
     public event Action? OledChanged;
 
     public void ApplyBlackoutSettings() =>
-        Engine.ConfigureBlackout(Settings.IdleBlackout, Settings.IdleBlackoutMinutes, Settings.BlackoutMonitors, Settings.BlackoutSkipWhenBusy);
+        Engine.ConfigureBlackout(Settings.IdleBlackout, Settings.IdleBlackoutMinutes, Settings.BlackoutMonitors, Settings.BlackoutSkipWhenBusy, Settings.BlackoutSleepsScreens);
 
     public void SetIdleBlackout(bool on)
     {
@@ -398,6 +435,16 @@ public partial class App : Application
         catch (Exception ex) { Log.Write("Taskbar toggle failed: " + ex.Message); }
         bool now = Taskbar.AutoHide;
         Osd.Show(now ? "Taskbar hides automatically" : "Taskbar always shown", Osd.Taskbar);
+        OledChanged?.Invoke();
+    }
+
+    public void SetScreensaver(bool on)
+    {
+        if (Screensaver.ManagedByPolicy) { Osd.Show("The screensaver is managed by your organization's policy", Osd.Error, seconds: 4); return; }
+        try { Screensaver.SetBlank(on, Settings); }
+        catch (Exception ex) { Log.Write("Screensaver change failed: " + ex.Message); Osd.Show("Couldn't change the screensaver: " + ex.Message, Osd.Error); return; }
+        SaveSettings();
+        Osd.Show(on ? $"Blank screensaver after {Screensaver.TimeoutMinutes} min" : "Screensaver off", Osd.Screensaver);
         OledChanged?.Invoke();
     }
 

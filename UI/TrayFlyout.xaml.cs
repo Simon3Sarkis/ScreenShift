@@ -28,7 +28,7 @@ public partial class TrayFlyout : Window
         }).ToList();
         List.ItemsSource = items;
         Empty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Bridge.IsChecked = s.CursorBridge;
+        BuildTiles();
         var u = App.Current2.AvailableUpdate;
         UpdateRow.Visibility = u != null ? Visibility.Visible : Visibility.Collapsed;
         if (u != null) UpdateRowText.Text = $"Update available: {u.Version}";
@@ -62,9 +62,29 @@ public partial class TrayFlyout : Window
         _ = App.Current2.ApplyProfile(p);
     }
 
-    void Bridge_Click(object sender, RoutedEventArgs e) => App.Current2.SetBridge(Bridge.IsChecked == true);
+    void BuildTiles()
+    {
+        Tiles.Children.Clear();
+        foreach (var t in App.Current2.QuickToggles())
+        {
+            bool on = t.Get();
+            var label = new StackPanel();
+            label.Children.Add(new TextBlock { Text = t.Glyph, FontFamily = (System.Windows.Media.FontFamily)FindResource("IconFont"), FontSize = 16, Margin = new Thickness(0, 0, 0, 6) });
+            label.Children.Add(new TextBlock { Text = t.Short ?? t.Name, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
+            var tile = new System.Windows.Controls.Primitives.ToggleButton { Content = label, IsChecked = on, Style = (Style)FindResource("QuickTile") };
+            tile.ToolTip = t.Hint is { Length: > 0 } h ? $"{t.Name} ({h})" : t.Name;
+            System.Windows.Automation.AutomationProperties.SetName(tile, t.Name);
+            tile.Click += (_, _) =>
+            {
+                t.Set(tile.IsChecked == true);
+                tile.IsChecked = t.Get();   // some switches can be refused (no HDR screen, policy)
+            };
+            Tiles.Children.Add(tile);
+        }
+    }
+
+    void Sleep_Click(object sender, RoutedEventArgs e) { Hide(); ScreenPower.SleepDisplays(); }
     void Blackout_Click(object sender, RoutedEventArgs e) { Hide(); Engine.ToggleBlackout(); }
-    void Taskbar_Click(object sender, RoutedEventArgs e) { Hide(); App.Current2.SetTaskbarAutoHide(!Taskbar.AutoHide); }
     void Emergency_Click(object sender, RoutedEventArgs e) { Hide(); App.Current2.Emergency(); }
     void Settings_Click(object sender, RoutedEventArgs e) { Hide(); App.Current2.ShowMain(); }
     void Exit_Click(object sender, RoutedEventArgs e) { Hide(); App.Current2.ExitApp(); }
