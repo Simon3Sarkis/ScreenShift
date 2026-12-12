@@ -42,7 +42,11 @@ public partial class App : Application
         if (!first)
         {
             var other = Win32.FindWindowW(Engine.WindowClass, null);
-            if (other != 0) Win32.PostMessageW(other, Engine.MsgShowMain, 0, 0);
+            if (other != 0)
+            {
+                if (CommandOf(e.Args) is { } cmd) SendToRunning(other, cmd);
+                else Win32.PostMessageW(other, Engine.MsgShowMain, 0, 0);
+            }
             _single.Dispose(); _single = null;
             Shutdown();
             return;
@@ -69,6 +73,7 @@ public partial class App : Application
         });
         Engine.DisplaysChanged += () => Dispatcher.BeginInvoke(() => DisplaysChanged?.Invoke());
         Engine.ShowMainRequested += () => Dispatcher.BeginInvoke(ShowMain);
+        Engine.CommandReceived += cmd => Dispatcher.BeginInvoke(() => RunCommand(cmd));
         Engine.Start();
         Engine.SetBridge(Settings.CursorBridge, Settings.BridgeMode);
         ApplyBlackoutSettings();
@@ -79,13 +84,15 @@ public partial class App : Application
         ScanMonitorsSoon(TimeSpan.FromSeconds(3));
         DisplaysChanged += () => ScanMonitorsSoon(TimeSpan.FromSeconds(4));
 
-        bool tray = e.Args.Contains("--tray") || e.Args.Contains("--updated") || (Settings.StartMinimized && Settings.Profiles.Count > 0);
+        var startCommand = CommandOf(e.Args);
+        bool tray = startCommand != null || e.Args.Contains("--tray") || e.Args.Contains("--updated") || (Settings.StartMinimized && Settings.Profiles.Count > 0);
         if (!tray) ShowMain();
         else TrimMemorySoon();
         Log.Write($"Started {Updater.Current}");
 
         if (e.Args.Contains("--updated")) Osd.Show($"ScreenShift updated to {Updater.Current}", Osd.Check, seconds: 3);
         if (e.Args.Contains("--update-failed")) Osd.Show("The update couldn't be installed, nothing was changed (see log)", Osd.Error, seconds: 5);
+        if (startCommand != null) Dispatcher.BeginInvoke(() => RunCommand(startCommand), DispatcherPriority.ApplicationIdle);
         Task.Run(Updater.CleanupOldFiles);
         StartUpdateTimer();
 

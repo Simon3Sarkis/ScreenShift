@@ -54,6 +54,18 @@ public partial class MainWindow : Window
         SwitchingExtras.Children.Add(Cards.Card("\uE7F4", "Switch profiles when screens are plugged in",
             "When a screen is connected or switched on and exactly the screens of a profile are there, that profile is applied. Turn it on per profile in its \u22EF menu.",
             Cards.Toggle(S.AutoSwitchOnConnect, on => { S.AutoSwitchOnConnect = on; App.Current2.SaveSettings(); })));
+        SwitchingExtras.Children.Add(Cards.Card("\uE8C8", "Back up profiles",
+            "Saves your profiles and games to a file, to keep safe or bring to another PC. Restoring adds them next to the ones you have.",
+            Cards.Row(Cards.Button("Restore…", ImportProfiles), Cards.Button("Back up…", ExportProfiles))));
+        SwitchingExtras.Children.Add(Cards.Card("\uE756", "Stream Deck, Steam and scripts",
+            "Run ScreenShift.exe with a command, e.g. --apply \"LG OLED only\", --hdr on|off|toggle, --game-hdr, --brightness 40, --taskbar, --screensaver, --blackout, --screens-off, --cycle. The running app does it at once.",
+            Cards.Button("Copy example", () =>
+            {
+                var exe = Environment.ProcessPath ?? "ScreenShift.exe";
+                var name = S.Profiles.FirstOrDefault()?.Name ?? "Profile name";
+                Clipboard.SetText($"\"{exe}\" --apply \"{name}\"");
+                Osd.Show("Copied the command", Osd.Check);
+            })));
 
         LoadOled();
         UpdateModeDesc();
@@ -153,9 +165,7 @@ public partial class MainWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var icon = new TextBlock { Text = active ? "" : "", Style = (Style)FindResource("CardIcon") };
-        if (active) icon.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextFillColorPrimaryBrush");
-        grid.Children.Add(icon);
+        grid.Children.Add(LayoutPicture(p, active));
 
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
@@ -208,6 +218,83 @@ public partial class MainWindow : Window
         grid.Children.Add(more);
 
         return new Border { Style = (Style)FindResource("Card"), Child = grid };
+    }
+
+    /// <summary>A small drawing of the profile's screens as they're arranged; the main display is filled with the accent color.</summary>
+    FrameworkElement LayoutPicture(Profile p, bool active)
+    {
+        const double W = 64, H = 40;
+        var canvas = new Canvas { Width = W, Height = H };
+        var mons = p.Monitors.Where(m => m.Width > 0 && m.Height > 0).ToList();
+        if (mons.Count > 0)
+        {
+            int minX = mons.Min(m => m.X), minY = mons.Min(m => m.Y);
+            int maxX = mons.Max(m => m.X + m.Width), maxY = mons.Max(m => m.Y + m.Height);
+            double k = Math.Min(W / Math.Max(1, maxX - minX), H / Math.Max(1, maxY - minY));
+            double ox = (W - (maxX - minX) * k) / 2, oy = (H - (maxY - minY) * k) / 2;
+            foreach (var m in mons)
+            {
+                var r = new Border
+                {
+                    Width = Math.Max(4, m.Width * k - 2), Height = Math.Max(4, m.Height * k - 2),
+                    CornerRadius = new CornerRadius(2), BorderThickness = new Thickness(1),
+                    ToolTip = $"{m.Name} {m.Width}×{m.Height}{(m.Primary ? " (main)" : "")}",
+                };
+                r.SetResourceReference(Border.BorderBrushProperty, active ? "AccentFillColorDefaultBrush" : "ControlStrongFillColorDefaultBrush");
+                r.SetResourceReference(Border.BackgroundProperty, m.Primary ? (active ? "AccentFillColorDefaultBrush" : "ControlStrongFillColorDisabledBrush") : "ControlFillColorDefaultBrush");
+                Canvas.SetLeft(r, ox + (m.X - minX) * k + 1);
+                Canvas.SetTop(r, oy + (m.Y - minY) * k + 1);
+                canvas.Children.Add(r);
+            }
+        }
+        return new Border { Child = canvas, Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
+    }
+
+    void ExportProfiles()
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog { FileName = "ScreenShift profiles.json", Filter = "ScreenShift backup (*.json)|*.json", DefaultExt = ".json" };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            var backup = new ProfileBackup { Profiles = S.Profiles, Games = S.Games };
+            System.IO.File.WriteAllBytes(dlg.FileName, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(backup, SettingsJson.Default.ProfileBackup));
+            Osd.Show($"Saved {S.Profiles.Count} profiles", Osd.Check);
+        }
+        catch (Exception ex) { MessageBox.Show(this, "Couldn't save the backup: " + ex.Message, "ScreenShift"); }
+    }
+
+    void ImportProfiles()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "ScreenShift backup (*.json)|*.json|All files|*.*" };
+        if (dlg.ShowDialog(this) != true) return;
+        ProfileBackup? backup;
+        try { backup = System.Text.Json.JsonSerializer.Deserialize(System.IO.File.ReadAllBytes(dlg.FileName), SettingsJson.Default.ProfileBackup); }
+        catch (Exception ex) { MessageBox.Show(this, "That file isn't a ScreenShift backup: " + ex.Message, "ScreenShift"); return; }
+        if (backup == null || backup.Profiles.Count == 0 && backup.Games.Count == 0) { MessageBox.Show(this, "That backup has no profiles in it.", "ScreenShift"); return; }
+
+        int added = 0, games = 0;
+        var keys = App.Current2.UsedHotkeys();
+        foreach (var p in backup.Profiles)
+        {
+            p.Id = Guid.NewGuid().ToString("N");   // never clash with a profile that's already here
+            var name = p.Name; int n = 2;
+            while (S.Profiles.Any(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) name = $"{p.Name} ({n++})";
+            p.Name = name;
+            if (p.Hotkey != null && keys.Any(k => k.SameAs(p.Hotkey))) p.Hotkey = null;   // keep the shortcuts you already use
+            if (p.Hotkey != null) keys.Add(p.Hotkey);
+            p.Colors ??= [];
+            S.Profiles.Add(p);
+            added++;
+        }
+        foreach (var g in backup.Games)
+            if (S.Games.All(x => !x.Exe.Equals(g.Exe, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (g.ProfileId != null && backup.Profiles.All(x => x.Id != g.ProfileId)) g.ProfileId = null;
+                S.Games.Add(g); games++;
+            }
+        App.Current2.NotifyProfilesChanged();
+        App.Current2.NotifyGamesChanged();
+        Osd.Show($"Added {added} profiles{(games > 0 ? $" and {games} games" : "")}", Osd.Check);
     }
 
     ContextMenu BuildMenu(Profile p, int index, TextBlock title, StackPanel host)

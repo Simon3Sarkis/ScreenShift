@@ -25,6 +25,18 @@ public partial class App
         GameWatcher.Start(() => Settings);
     }
 
+    public void NotifyGamesChanged() { SaveSettings(); GamesChanged?.Invoke(); }
+
+    /// <summary>Every shortcut in use (profiles and app-wide), to avoid giving two things the same keys.</summary>
+    public List<Hotkey> UsedHotkeys()
+    {
+        var s = Settings;
+        var all = new List<Hotkey?> { s.BridgeToggleHotkey, s.CycleHotkey, s.EmergencyHotkey, s.BlackoutHotkey, s.IdleBlackoutToggleHotkey,
+                                      s.TaskbarToggleHotkey, s.HdrHotkey, s.GameHdrHotkey };
+        all.AddRange(s.Profiles.Select(p => p.Hotkey));
+        return all.OfType<Hotkey>().ToList();
+    }
+
     public void SetGameHdr(bool on)
     {
         Settings.GameHdr = on;

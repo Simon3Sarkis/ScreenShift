@@ -39,6 +39,8 @@ public static unsafe class Engine
     public static event Action<POINT, TrayClick>? TrayActivated;
     public static event Action? DisplaysChanged;
     public static event Action? ShowMainRequested;
+    /// <summary>A command line handed over by a second copy (see App.Cli).</summary>
+    public static event Action<string>? CommandReceived;
 
     public static void Start()
     {
@@ -199,6 +201,15 @@ public static unsafe class Engine
 
             case MsgShowMain:
                 ShowMainRequested?.Invoke();
+                return true;
+
+            case 0x004A /*WM_COPYDATA*/:
+                var cds = (App.COPYDATASTRUCT*)l;
+                if (cds != null && cds->dwData == 0x53534346 && cds->cbData >= 2 && cds->cbData < 8192)
+                {
+                    CommandReceived?.Invoke(new string((char*)cds->lpData, 0, (int)(cds->cbData / 2)).TrimEnd('\0'));
+                    result = 1;
+                }
                 return true;
 
             case WM_APP + 99:

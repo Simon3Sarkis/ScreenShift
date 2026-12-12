@@ -167,8 +167,19 @@ public sealed class AppSettings
     public string? NotifiedVersion { get; set; }
 }
 
+/// <summary>What "Back up profiles" writes: the profiles and the game list, to move to another PC or keep safe.</summary>
+public sealed class ProfileBackup
+{
+    public int Version { get; set; } = 1;
+    public string App { get; set; } = "ScreenShift";
+    public DateTime Saved { get; set; } = DateTime.Now;
+    public List<Profile> Profiles { get; set; } = [];
+    public List<GameRule> Games { get; set; } = [];
+}
+
 [JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(AppSettings))]
+[JsonSerializable(typeof(ProfileBackup))]
 internal partial class SettingsJson : JsonSerializerContext;
 
 public static class SettingsStore
