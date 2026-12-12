@@ -7,7 +7,9 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
 ScreenShift is a small Windows 11 tray app that saves your display layouts as profiles, switches between them with hotkeys,
-and protects you from the "black screen after switching" problem. It also helps prevent OLED burn-in. Its headline feature is **DPI-aware cursor alignment**.
+and protects you from the "black screen after switching" problem. It arranges your screens and sets the graphics driver's
+color output in one place, turns HDR on only while you play, controls your monitors' brightness and inputs, and helps
+prevent OLED burn-in. Its headline feature is **DPI-aware cursor alignment**.
 
 ![Cursor alignment: Windows on its own vs ScreenShift](docs/cursor-alignment-diagram.svg)
 
@@ -61,6 +63,52 @@ Set your screens up once in Windows Settings (which screens are on, resolution, 
 - Remembers **HDR on/off** per monitor.
 - Profiles survive reboots and driver updates (see below).
 - **⋯ > Update with current layout** to re-save a profile after tweaking it.
+- Saves the **driver's color output** (bit depth, RGB/YCbCr, full/limited) with the layout.
+- Per profile, from its **⋯** menu: a **sound output** to switch to, **taskbar** shown or auto-hidden, and
+  **apply automatically when exactly its screens are plugged in** (turn the TV on and the TV profile is applied).
+- A small drawing of each profile's arrangement, so you can tell them apart at a glance.
+- **Settings > Back up profiles** saves profiles and games to a file and restores them on another PC.
+
+## Arrange displays
+
+![Arrange displays](docs/layout.png)
+
+Every connected screen on one page, including the ones that are off. Drag screens to match your desk (they snap edge to
+edge like in Windows), then click one to change it:
+
+- **On or off**, and which one is the **main display**
+- **Resolution, refresh rate, orientation and scale**
+- **HDR**
+- **Color output, set in the graphics driver** like its control panel does: **8/10/12-bit**, **RGB or YCbCr 4:4:4/4:2:2/4:2:0**,
+  **full or limited range**, or let the driver pick. NVIDIA (NVAPI) and AMD (ADL) are supported. For other GPUs the page
+  shows what Windows reports the screen is getting.
+
+Nothing changes until you press **Apply**, and then it's one switch with the usual "keep these settings?" countdown: if a
+screen comes up black, wait and everything (including scale and color) goes back. **Identify** puts each screen's number
+on the screen itself. **Save as profile** keeps the whole setup behind one shortcut.
+
+## Games & HDR
+
+![Games & HDR](docs/games-hdr.png)
+
+HDR on the Windows desktop often looks washed out, but games look much better with it. With **Turn HDR on for games**,
+the desktop stays in SDR and HDR turns on only while a game runs, then off again when you quit.
+
+- **Adds games by itself:** an app that runs fullscreen with a 3D renderer for a few seconds is added to the list.
+  Browsers, video players and calls are never added. You can also add a running app or pick an .exe.
+- HDR turns on as the game starts, before its first frame, so the game sees HDR from the start.
+- Per game: HDR on or off, and **a display profile to switch to** while it runs (e.g. the OLED only), with your previous
+  profile restored afterwards.
+- Choose which screens get HDR, or let it follow the screen the game is on.
+- **HDR right now:** one switch and shortcut for Windows' "Use HDR" on every HDR screen, for a movie or a game that isn't in the list.
+
+## Monitor controls
+
+![Monitor controls](docs/monitor-controls.png)
+
+**Brightness, contrast and input** of each monitor, changed in the monitor itself over the video cable (DDC/CI), so you
+don't have to dig through its on-screen menu. Brightness sliders are in the tray flyout too. Switching the input shows
+your console or laptop on that screen. TVs and laptop panels usually don't support DDC/CI.
 
 ## Black-screen protection
 
@@ -88,14 +136,24 @@ monitor off or change the display mode, so the screen keeps its signal: no re-sy
 - **Never steals focus:** the black layer can't be activated, so the app you were using stays in front.
 
 **Taskbar auto-hide on a shortcut.** A taskbar that's always on screen is the classic OLED burn-in. Flip Windows' own
-"Automatically hide the taskbar" setting from the OLED care page, the tray flyout or a hotkey.
+"Automatically hide the taskbar" setting from the OLED care page, the tray, a hotkey or per profile. Or turn off
+**Show the taskbar on all screens** to keep it only on the main display, so an OLED next to it never shows one.
+
+**Blank screensaver.** One switch sets Windows' screensaver to Blank with the timeout you choose (and whether to ask for
+your password on resume). Turning it off puts back the screensaver you had before.
+
+**Turn screens off.** Put every screen to sleep right now, set when Windows turns them off by itself, or let the idle
+black-out turn the screens off instead of covering them with black.
 
 ## Lives in the tray
 
-Click the tray icon for a Windows 11-style flyout: switch profiles, toggle cursor alignment, black out the screens,
-show or hide the taskbar, or open settings.
+**Left-click** the tray icon for a Windows 11-style flyout: switch profiles, quick tiles for HDR, game HDR, cursor
+alignment, idle black-out, the blank screensaver and the taskbar, brightness sliders, and black out or turn off the screens.
 
-<img src="docs/tray-flyout.png" alt="Tray flyout" width="360">
+**Right-click** for a menu with the same things in a list (shortcuts shown next to each one; arrow keys work).
+**Double-click** opens the main window.
+
+<img src="docs/tray-flyout.png" alt="Tray flyout" width="360"> <img src="docs/tray-menu.png" alt="Tray menu" width="366">
 
 ![Settings](docs/settings.png)
 
@@ -173,10 +231,28 @@ The UI is WPF with the built-in Windows 11 (Fluent) theme. There are no NuGet de
 
 ## Command line
 
+For Stream Deck buttons, Steam or Playnite launch scripts and desktop shortcuts. If ScreenShift is already running, the
+command is handed to it and done at once.
+
+| Command | What it does |
+|---|---|
+| `--apply "<profile>"` | Apply a profile by name (or its number in the list). |
+| `--cycle` | Apply the next profile. |
+| `--hdr on\|off\|toggle` | Windows' "Use HDR" on every HDR screen. |
+| `--game-hdr on\|off\|toggle` | Turn HDR on for games. |
+| `--brightness <0-100> ["<screen>"]` | Monitor brightness over DDC/CI, for every screen or the one whose name contains `<screen>`. |
+| `--taskbar on\|off\|toggle` | Taskbar auto-hide. |
+| `--screensaver on\|off\|toggle` | The blank screensaver. |
+| `--blackout` | Black out now (again to wake). |
+| `--screens-off` | Turn the screens off until you move the mouse. |
+| `--emergency` | Turn on every connected display. |
+
+Other options:
+
 | Option | What it does |
 |---|---|
 | `--tray` | Start hidden in the tray. |
-| `--selftest` | Checks the cursor-mapping maths and lists every connected display, including ones that are off. Writes `%APPDATA%\ScreenShift\selftest.txt`. |
+| `--selftest` | Checks the cursor-mapping maths and lists every connected display, including ones that are off, with its scale, modes, driver color output and DDC/CI values. Changes nothing. Writes `%APPDATA%\ScreenShift\selftest.txt`. |
 | `--update-dryrun` | Checks GitHub for a newer release, downloads and verifies it, but doesn't install. Writes `%APPDATA%\ScreenShift\update-dryrun.txt`. |
 | `--make-solo-profile <targetId> "<name>"` | Creates a profile with only that display on (target IDs come from `--selftest`), then switches back. Your screens blank briefly. Close the running ScreenShift first. |
 
@@ -184,6 +260,8 @@ The UI is WPF with the built-in Windows 11 (Fluent) theme. There are no NuGet de
 
 - Windows doesn't let normal apps move the cursor while an **app running as administrator** (Task Manager etc.) has focus, so normal Windows behaviour applies there.
 - Windows 11 only (it may work on Windows 10, but that's untested).
+- Driver color output works with NVIDIA and AMD graphics. Intel doesn't offer a public way to set it, so on Intel the page only shows what the screen is getting.
+- Game HDR: a few games read the HDR state only when they first start. If one opens in SDR the first time, restart it once.
 - Virtual display drivers (from VR, streaming, or Android-emulator software) are a common source of display-switching trouble in general. If you don't use them, disabling them in Device Manager can help.
 
 ## License
