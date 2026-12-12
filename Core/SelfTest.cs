@@ -59,6 +59,31 @@ public static class SelfTest
         }
         catch (Exception ex) { sb.AppendLine("  error: " + ex); fails++; }
 
+        sb.AppendLine("Per screen (read only):");
+        try
+        {
+            var (act, _) = Native.DisplayConfigApi.Query(Native.DisplayConfigApi.QDC_ONLY_ACTIVE_PATHS);
+            foreach (var p in act)
+            {
+                var gdi = Native.DisplayConfigApi.GetSourceGdiName(p.sourceInfo.adapterId, p.sourceInfo.id);
+                var (name, _) = Native.DisplayConfigApi.GetTargetName(p.targetInfo.adapterId, p.targetInfo.id);
+                sb.AppendLine($"  {name} [{gdi}] on {Native.Gdi.AdapterName(gdi)} (vendor {Native.Gdi.VendorOf(gdi):X4}) tech {p.targetInfo.outputTechnology}");
+                var dpi = Native.DpiScale.Read(p.sourceInfo.adapterId, p.sourceInfo.id);
+                sb.AppendLine($"    scale: {(dpi is { } d ? $"{d.Current}% (recommended {d.Recommended}%, max {d.Max}%)" : "unknown")}");
+                var modes = Native.Gdi.Modes(gdi);
+                sb.AppendLine($"    modes: {modes.Count}, e.g. {string.Join(", ", modes.Take(4).Select(m => $"{m.Width}x{m.Height}@{m.Hz}"))}");
+                sb.AppendLine($"    Windows signal: {Color.ColorControl.WindowsSignal(p.targetInfo.adapterId, p.targetInfo.id) ?? "unknown"}");
+                var be = Color.ColorControl.For(gdi);
+                if (be == null) { sb.AppendLine($"    color backend: none ({Color.ColorControl.Unsupported(gdi)})"); continue; }
+                var st = be.Read(gdi);
+                var caps = be.Caps(gdi);
+                sb.AppendLine($"    {be.Vendor} color now: {(st == null ? "read failed" : $"{st.Format} {st.Range} {st.Depth} auto={st.Auto}")}");
+                sb.AppendLine($"    {be.Vendor} offers: {(caps == null ? "?" : $"{string.Join("/", caps.Formats)}; {string.Join("/", caps.Ranges)}; {string.Join("/", caps.Depths)}")}");
+            }
+        }
+        catch (Exception ex) { sb.AppendLine("  error: " + ex); fails++; }
+        sb.AppendLine($"Running processes: {GameWatcher.RunningExes().Count}; screensaver blank={Screensaver.IsBlankOn} timeout={Screensaver.TimeoutMinutes} min; screens off after {ScreenPower.OffAfterMinutes} min");
+
         int q = Native.Win32.SHQueryUserNotificationState(out int qs) == 0 ? qs : -1;
         sb.AppendLine($"Sound peak now: {AudioMeter.Peak():0.0000}, fullscreen state (QUNS): {q}, taskbar auto-hide: {Taskbar.AutoHide}");
         sb.AppendLine(fails == 0 ? "ALL PASSED" : $"{fails} FAILED");

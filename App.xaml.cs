@@ -456,14 +456,73 @@ public partial class App : Application
         _ = ApplyProfile(ps[(i + 1) % ps.Count]);
     }
 
-    public Task ApplyProfile(Profile p) => RunSwitch(p.Name, () => DisplayProfiles.Apply(p), confirm: Settings.ConfirmAfterSwitch, onSuccess: () =>
+    public Task ApplyProfile(Profile p) => ApplyProfile(p, Settings.ConfirmAfterSwitch);
+
+    public Task ApplyProfile(Profile p, bool confirm) => RunSwitch(p.Name, () => ApplyProfileWithExtras(p), confirm, onSuccess: () =>
     {
         Settings.LastProfileId = p.Id;
         SaveSettings();
         ProfilesChanged?.Invoke();
     });
 
-    async Task RunSwitch(string name, Func<ApplyResult> action, bool confirm, Action? onSuccess = null)
+    /// <summary>Saves what's on screen now (layout, HDR and the drivers' color output) as a new profile.</summary>
+    public Profile SaveCurrentAsProfile(string name)
+    {
+        var p = DisplayProfiles.CreateProfile(name);
+        try { p.Colors = Core.Color.ColorControl.CaptureAll(); }
+        catch (Exception ex) { Log.Write("Color capture failed: " + ex.Message); }
+        Settings.Profiles.Add(p);
+        Settings.LastProfileId = p.Id;
+        NotifyProfilesChanged();
+        return p;
+    }
+
+    /// <summary>Re-captures a profile from what's on screen now, keeping its name, shortcut and extras.</summary>
+    public void UpdateProfileFromCurrent(Profile p)
+    {
+        DisplayProfiles.Fill(p, DisplayProfiles.CaptureSnapshot());
+        try { p.Colors = Core.Color.ColorControl.CaptureAll(); }
+        catch (Exception ex) { Log.Write("Color capture failed: " + ex.Message); }
+        NotifyProfilesChanged();
+    }
+
+    /// <summary>The layout, then the profile's color, sound and taskbar settings (worker thread).</summary>
+    static ApplyResult ApplyProfileWithExtras(Profile p)
+    {
+        var r = DisplayProfiles.Apply(p);
+        if (r.Status == ApplyStatus.Failed) return r;
+        var notes = new List<string>();
+        if (p.Colors.Count > 0)
+        {
+            if (r.Changed) Thread.Sleep(800);   // the driver needs the new layout settled first
+            var colorProblems = Core.Color.ColorControl.ApplyAll(p.Colors);
+            if (colorProblems.Count > 0) { Log.Write("Profile colors: " + string.Join("; ", colorProblems)); notes.Add("color: " + string.Join("; ", colorProblems)); }
+        }
+        if (p.AudioDeviceId is { } audio && AudioDevices.Outputs().FirstOrDefault(d => d.Id == audio) is { IsDefault: false } dev)
+        {
+            if (AudioDevices.SetDefault(audio)) Log.Write($"Sound output: {dev.Name}");
+            else notes.Add($"couldn't switch sound to {dev.Name}");
+        }
+        else if (p.AudioDeviceId != null && AudioDevices.Outputs().All(d => d.Id != p.AudioDeviceId))
+            notes.Add($"{p.AudioDeviceName ?? "the sound output"} isn't connected");
+        if (p.TaskbarAutoHide is bool hide)
+        {
+            try { if (Taskbar.AutoHide != hide) Taskbar.AutoHide = hide; } catch (Exception ex) { Log.Write("Profile taskbar: " + ex.Message); }
+        }
+        return notes.Count == 0 ? r : r with { Message = r.Message + " (" + string.Join("; ", notes) + ")" };
+    }
+
+    /// <summary>Applies an edited layout from the layout editor, with the usual "keep changes?" safety net.</summary>
+    public Task ApplyLayout(List<ScreenConfig> want, List<ScreenConfig> before, Action? onKept = null) =>
+        RunSwitch("the new layout", () => DisplayLayout.Apply(want), Settings.ConfirmAfterSwitch, onSuccess: () =>
+        {
+            Settings.LastProfileId = null;   // it's a custom layout now, not a saved profile
+            SaveSettings();
+            ProfilesChanged?.Invoke();
+            onKept?.Invoke();
+        }, onRevert: () => DisplayLayout.RestoreExtras(before), alwaysConfirmChanged: true);
+
+    async Task RunSwitch(string name, Func<ApplyResult> action, bool confirm, Action? onSuccess = null, Action? onRevert = null, bool alwaysConfirmChanged = false)
     {
         if (Interlocked.Exchange(ref _busy, 1) == 1) return;   // ignore key-mashing while a switch runs
         try
@@ -484,7 +543,8 @@ public partial class App : Application
             finally { Engine.RefreshLayout(); }
 
             Log.Write($"Switch '{name}': {result.Status} - {result.Message}");
-            if (result.Status == ApplyStatus.Failed) { Osd.Show(result.Message, Osd.Error, seconds: 5); return; }
+            if (result.Status == ApplyStatus.Failed) { Osd.Show(result.Message, Osd.Error, seconds: 6); return; }
+            if (alwaysConfirmChanged && result.Changed) confirm = true;   // hand-made layouts always get the safety prompt
             if (!result.Changed) { Osd.Show(result.Message, Osd.Check); onSuccess?.Invoke(); return; }
 
             if (confirm && before != null)
@@ -493,7 +553,7 @@ public partial class App : Application
                 bool keep = await ConfirmWindow.Ask(name, Math.Clamp(Settings.ConfirmSeconds, 5, 60));
                 if (!keep)
                 {
-                    var r = await Task.Run(() => DisplayProfiles.Restore(before));
+                    var r = await Task.Run(() => { var res = DisplayProfiles.Restore(before); onRevert?.Invoke(); return res; });
                     Engine.RefreshLayout();
                     Log.Write("Reverted: " + r.Message);
                     Osd.Show(r.Status == ApplyStatus.Failed ? "Revert failed: " + r.Message : "Reverted to previous layout", r.Status == ApplyStatus.Failed ? Osd.Error : Osd.Undo);
@@ -501,7 +561,9 @@ public partial class App : Application
                 }
             }
             onSuccess?.Invoke();
-            Osd.Show(result.Status == ApplyStatus.AppliedWithFallback ? $"{name} (Windows picked the timings)" : name, Osd.Check);
+            bool note = result.Message.Contains(" (") || result.Message.StartsWith("Applied, but");
+            Osd.Show(result.Status == ApplyStatus.AppliedWithFallback ? $"{name} (Windows picked the timings)" : note ? $"{name}: {result.Message}" : name,
+                     note ? Osd.Error : Osd.Check, seconds: note ? 6 : 1.8);
         }
         finally { Interlocked.Exchange(ref _busy, 0); }
     }

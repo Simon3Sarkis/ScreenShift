@@ -212,8 +212,7 @@ public partial class MainWindow : Window
         Item("Rename", "", () => BeginRename(p, title, host));
         Item("Update with current layout", "", () =>
         {
-            DisplayProfiles.Fill(p, DisplayProfiles.CaptureSnapshot());
-            App.Current2.NotifyProfilesChanged();
+            App.Current2.UpdateProfileFromCurrent(p);
             Osd.Show($"\"{p.Name}\" updated", Osd.Check);
         });
         var hdr = Item("Restore HDR on/off", "", () => { p.RestoreHdr = !p.RestoreHdr; App.Current2.SaveSettings(); });
@@ -266,11 +265,8 @@ public partial class MainWindow : Window
         {
             var name = NewName.Text.Trim();
             if (name.Length == 0) name = SuggestName(DisplayProfiles.CaptureSnapshot().Monitors);
-            var p = DisplayProfiles.CreateProfile(name);
-            S.Profiles.Add(p);
-            S.LastProfileId = p.Id;
+            var p = App.Current2.SaveCurrentAsProfile(name);
             NewName.Text = "";
-            App.Current2.NotifyProfilesChanged();
             RefreshCurrent();
             Osd.Show($"Saved \"{p.Name}\"", Osd.Check);
         }

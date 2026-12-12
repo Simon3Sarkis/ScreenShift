@@ -164,6 +164,14 @@ public static unsafe class DisplayConfigApi
         return (false, false);
     }
 
+    /// <summary>Signal encoding (0 RGB, 1 YCbCr444, 2 YCbCr422, 3 YCbCr420) and bits per color channel, as Windows reports them.</summary>
+    public static (uint Encoding, uint Bits) GetSignal(LUID adapter, uint targetId)
+    {
+        var i = new DISPLAYCONFIG_ADVANCED_COLOR_INFO();
+        i.header = new() { type = GET_ADVANCED_COLOR_INFO, size = (uint)sizeof(DISPLAYCONFIG_ADVANCED_COLOR_INFO), adapterId = adapter, id = targetId };
+        return DisplayConfigGetDeviceInfo(&i) == 0 ? (i.colorEncoding, i.bitsPerColorChannel) : (0, 0);
+    }
+
     public static bool SetHdr(LUID adapter, uint targetId, bool enable)
     {
         var s = new DISPLAYCONFIG_SET_STATE();

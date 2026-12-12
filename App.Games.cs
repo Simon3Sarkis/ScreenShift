@@ -54,12 +54,7 @@ public partial class App
         {
             session.ProfileBefore = Settings.LastProfileId;
             session.SwitchedProfile = true;
-            await RunSwitch(profile.Name, () => DisplayProfiles.Apply(profile), confirm: false, onSuccess: () =>
-            {
-                Settings.LastProfileId = profile.Id;
-                SaveSettings();
-                ProfilesChanged?.Invoke();
-            });
+            await ApplyProfile(profile, confirm: false);
         }
 
         if (rule.Hdr)
@@ -95,12 +90,7 @@ public partial class App
         if (session.SwitchedProfile && session.ProfileBefore is { } back && Settings.Profiles.FirstOrDefault(p => p.Id == back) is { } prev
             && !_games.Values.Any(g => g.SwitchedProfile))
         {
-            await RunSwitch(prev.Name, () => DisplayProfiles.Apply(prev), confirm: false, onSuccess: () =>
-            {
-                Settings.LastProfileId = prev.Id;
-                SaveSettings();
-                ProfilesChanged?.Invoke();
-            });
+            await ApplyProfile(prev, confirm: false);
         }
         HdrChanged?.Invoke();
         GamesChanged?.Invoke();
