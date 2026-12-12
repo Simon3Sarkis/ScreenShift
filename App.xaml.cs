@@ -76,6 +76,8 @@ public partial class App : Application
         UpdateTrayTip();
         StartGameWatcher();
         StartConnectWatcher();
+        ScanMonitorsSoon(TimeSpan.FromSeconds(3));
+        DisplaysChanged += () => ScanMonitorsSoon(TimeSpan.FromSeconds(4));
 
         bool tray = e.Args.Contains("--tray") || e.Args.Contains("--updated") || (Settings.StartMinimized && Settings.Profiles.Count > 0);
         if (!tray) ShowMain();
@@ -193,6 +195,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         Engine.Stop();
+        Ddc.Close();
         if (_settingsLoaded) SettingsStore.Save(Settings);   // never write defaults over real profiles (e.g. after --selftest)
         _single?.ReleaseMutex();
         _single?.Dispose();
@@ -411,6 +414,15 @@ public partial class App : Application
         SaveSettings();
         Osd.Show(on ? "Cursor alignment on" : "Cursor alignment off", Osd.Mouse);
         DisplaysChanged?.Invoke();
+    }
+
+    CancellationTokenSource? _ddcScan;
+    /// <summary>Reads the monitors' DDC/CI settings in the background, so the tray flyout can show brightness instantly.</summary>
+    void ScanMonitorsSoon(TimeSpan delay)
+    {
+        _ddcScan?.Cancel();
+        var cts = _ddcScan = new CancellationTokenSource();
+        Task.Delay(delay, cts.Token).ContinueWith(t => { if (!t.IsCanceled) { try { Ddc.Scan(); } catch (Exception ex) { Log.Write("DDC scan: " + ex.Message); } } }, TaskScheduler.Default);
     }
 
     // ------------------------------------------------------------ OLED care

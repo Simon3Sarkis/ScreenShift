@@ -82,6 +82,14 @@ public static class SelfTest
             }
         }
         catch (Exception ex) { sb.AppendLine("  error: " + ex); fails++; }
+        try
+        {
+            foreach (var d in Ddc.Scan())
+                sb.AppendLine($"  DDC {d.Name}: brightness {d.Brightness}/{d.BrightnessMax}, contrast {d.Contrast}/{d.ContrastMax}, input {(d.Input >= 0 ? Ddc.InputName(d.Input) : "?")}, inputs [{string.Join(", ", d.Inputs.Select(Ddc.InputName))}]");
+            Ddc.Close();
+        }
+        catch (Exception ex) { sb.AppendLine("  DDC error: " + ex.Message); }
+        sb.AppendLine("Sound outputs: " + string.Join(", ", AudioDevices.Outputs().Select(a => a.Name + (a.IsDefault ? " (default)" : ""))));
         sb.AppendLine($"Running processes: {GameWatcher.RunningExes().Count}; screensaver blank={Screensaver.IsBlankOn} timeout={Screensaver.TimeoutMinutes} min; screens off after {ScreenPower.OffAfterMinutes} min");
 
         int q = Native.Win32.SHQueryUserNotificationState(out int qs) == 0 ? qs : -1;

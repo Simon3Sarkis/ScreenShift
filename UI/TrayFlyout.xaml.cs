@@ -29,6 +29,7 @@ public partial class TrayFlyout : Window
         List.ItemsSource = items;
         Empty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         BuildTiles();
+        BuildBrightness();
         var u = App.Current2.AvailableUpdate;
         UpdateRow.Visibility = u != null ? Visibility.Visible : Visibility.Collapsed;
         if (u != null) UpdateRowText.Text = $"Update available: {u.Version}";
@@ -81,6 +82,20 @@ public partial class TrayFlyout : Window
             };
             Tiles.Children.Add(tile);
         }
+    }
+
+    void BuildBrightness()
+    {
+        Brightness.Children.Clear();
+        foreach (var m in Ddc.Cached.Where(m => m.Brightness >= 0))
+        {
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, Brightness.Children.Count == 0 ? 0 : 6, 0, 0) };
+            head.Children.Add(new TextBlock { Text = Osd.Brightness, FontFamily = (System.Windows.Media.FontFamily)FindResource("IconFont"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+            head.Children.Add(new TextBlock { Text = m.Name, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+            Brightness.Children.Add(head);
+            Brightness.Children.Add(MonitorsPage.MonitorCard(m, compact: true));
+        }
+        BrightnessBox.Visibility = Brightness.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void Sleep_Click(object sender, RoutedEventArgs e) { Hide(); ScreenPower.SleepDisplays(); }

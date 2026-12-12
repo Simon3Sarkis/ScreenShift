@@ -52,6 +52,10 @@
                 <UniformGrid x:Name="Tiles" Columns="3" />
             </Border>
 
+            <Border x:Name="BrightnessBox" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" Padding="20,8,20,10" Visibility="Collapsed">
+                <StackPanel x:Name="Brightness" />
+            </Border>
+
             <Border Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}" Padding="8"
                     BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
                 <Grid>
