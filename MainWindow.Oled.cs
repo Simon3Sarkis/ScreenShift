@@ -8,7 +8,7 @@ namespace ScreenShift;
 /// <summary>OLED care page: screensaver and real screen-off settings (added below the black-out cards).</summary>
 public partial class MainWindow
 {
-    CheckBox? _ssToggle, _ssLock, _sleepMode;
+    CheckBox? _ssToggle, _ssLock, _sleepMode, _allTaskbars;
     ComboBox? _ssMinutes, _offAfter;
     TextBlock? _ssDesc;
     bool _oledExtrasLoading;
@@ -63,6 +63,15 @@ public partial class MainWindow
 
         OledExtras.Children.Add(Cards.Card("", "Turn screens off now", "Switches every screen off until you move the mouse or press a key.",
             Cards.Button("Turn off", ScreenPower.SleepDisplays, minWidth: 90)));
+
+        _allTaskbars = Cards.Toggle(true, on =>
+        {
+            if (_oledExtrasLoading) return;
+            try { Core.Taskbar.OnAllDisplays = on; Osd.Show(on ? "Taskbar on every screen" : "Taskbar only on the main display", Osd.Taskbar); }
+            catch (Exception ex) { Log.Write("Taskbar on all displays failed: " + ex.Message); }
+        });
+        TaskbarExtras.Children.Add(Cards.Card("\uE7F4", "Show the taskbar on all screens",
+            "Windows' own setting. Turn it off to keep the taskbar only on the main display, so an OLED next to it never shows one.", _allTaskbars));
     }
 
     void LoadOledExtras()
@@ -76,6 +85,7 @@ public partial class MainWindow
             _ssLock!.IsChecked = Screensaver.LockOnResume;
             SelectNearest(_offAfter!, ScreenPower.OffAfterMinutes);
             _sleepMode!.IsChecked = S.BlackoutSleepsScreens;
+            _allTaskbars!.IsChecked = Core.Taskbar.OnAllDisplays;
             bool policy = Screensaver.ManagedByPolicy;
             _ssToggle.IsEnabled = _ssMinutes!.IsEnabled = _ssLock.IsEnabled = !policy;
             if (_ssDesc != null)

@@ -28,6 +28,27 @@ public static unsafe class Taskbar
         }
     }
 
+    /// <summary>"Show my taskbar on all displays". Off = only on the main display (keeps it off an OLED that isn't main).</summary>
+    public static bool OnAllDisplays
+    {
+        get
+        {
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+            return k?.GetValue("MMTaskbarEnabled") is not int v || v != 0;
+        }
+        set
+        {
+            using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"))
+                k.SetValue("MMTaskbarEnabled", value ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+            // Same notification the Settings app sends; Explorer re-reads its taskbar settings.
+            fixed (char* s = "TraySettings")
+                SendMessageTimeoutW(0xFFFF /*HWND_BROADCAST*/, 0x001A /*WM_SETTINGCHANGE*/, 0, (nint)s, 0x2 /*SMTO_ABORTIFHUNG*/, 1000, out _);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint w, nint l, uint flags, uint timeout, out nint result);
+
     /// <summary>
     /// Explorer applies ABM_SETSTATE right away but only writes it to the registry when it exits, so a crash or
     /// power cut would bring the old setting back. Flip the same auto-hide bit Explorer uses (byte 8, bit 0).

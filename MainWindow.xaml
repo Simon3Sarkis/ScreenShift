@@ -315,6 +315,7 @@
                             <ui:HotkeyBox x:Name="TaskbarKey" Grid.Column="2" />
                         </Grid>
                     </Border>
+                    <StackPanel x:Name="TaskbarExtras" />
                 </StackPanel>
 
                 <!-- ============ SETTINGS ============ -->
@@ -359,6 +360,7 @@
                             <CheckBox x:Name="OsdToggle" Grid.Column="2" Style="{StaticResource ToggleSwitch}" Click="Setting_Changed" />
                         </Grid>
                     </Border>
+                    <StackPanel x:Name="SwitchingExtras" />
 
                     <TextBlock Style="{StaticResource SectionHeader}" Text="Updates" />
                     <Border Style="{StaticResource Card}">

@@ -51,6 +51,9 @@ public partial class MainWindow : Window
         Pages.Children.Add(_monitorsPage);
         _pages = [PageProfiles, _layoutPage, _gamesPage, _monitorsPage, PageCursor, PageOled, PageSettings];
         BuildOledExtras();
+        SwitchingExtras.Children.Add(Cards.Card("\uE7F4", "Switch profiles when screens are plugged in",
+            "When a screen is connected or switched on and exactly the screens of a profile are there, that profile is applied. Turn it on per profile in its \u22EF menu.",
+            Cards.Toggle(S.AutoSwitchOnConnect, on => { S.AutoSwitchOnConnect = on; App.Current2.SaveSettings(); })));
 
         LoadOled();
         UpdateModeDesc();
@@ -174,6 +177,17 @@ public partial class MainWindow : Window
             Text = string.Join("   ·   ", p.Monitors.OrderBy(m => m.X).Select(m =>
                 $"{m.Name} {m.Width}×{m.Height} @ {m.RefreshHz:0.#} Hz{(m.HdrEnabled ? " · HDR" : "")}{(m.Primary ? " · main" : "")}"))
         });
+        var extras = new List<string>();
+        if (p.Colors.Any(c => !c.IsDefault)) extras.Add("color output saved");
+        if (p.AudioDeviceName != null) extras.Add($"sound: {p.AudioDeviceName}");
+        if (p.TaskbarAutoHide is bool th) extras.Add(th ? "taskbar hidden" : "taskbar shown");
+        if (p.AutoApplyWhenConnected) extras.Add("applies when its screens are plugged in");
+        if (extras.Count > 0)
+        {
+            var ex = new TextBlock { Style = (Style)FindResource("CardDesc"), Text = string.Join("   ·   ", extras) };
+            ex.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextFillColorPrimaryBrush");
+            text.Children.Add(ex);
+        }
         Grid.SetColumn(text, 1);
         grid.Children.Add(text);
 
@@ -217,6 +231,33 @@ public partial class MainWindow : Window
         });
         var hdr = Item("Restore HDR on/off", "", () => { p.RestoreHdr = !p.RestoreHdr; App.Current2.SaveSettings(); });
         hdr.IsCheckable = true; hdr.IsChecked = p.RestoreHdr;
+        var auto = Item("Apply when its screens are plugged in", "\uE7F4", () => { p.AutoApplyWhenConnected = !p.AutoApplyWhenConnected; App.Current2.NotifyProfilesChanged(); });
+        auto.IsCheckable = true; auto.IsChecked = p.AutoApplyWhenConnected;
+
+        // Sound output with this profile
+        var sound = new MenuItem { Header = "Sound output", Icon = new TextBlock { Text = Osd.Audio, FontFamily = (FontFamily)FindResource("IconFont") } };
+        void SoundItem(string header, string? id, string? name)
+        {
+            var mi = new MenuItem { Header = header, IsCheckable = true, IsChecked = p.AudioDeviceId == id };
+            mi.Click += (_, _) => { p.AudioDeviceId = id; p.AudioDeviceName = name; App.Current2.NotifyProfilesChanged(); };
+            sound.Items.Add(mi);
+        }
+        SoundItem("Don't change", null, null);
+        var outputs = AudioDevices.Outputs();
+        foreach (var d in outputs) SoundItem(d.Name, d.Id, d.Name);
+        if (p.AudioDeviceId != null && outputs.All(d => d.Id != p.AudioDeviceId))
+            SoundItem($"{p.AudioDeviceName} (not connected)", p.AudioDeviceId, p.AudioDeviceName);
+        menu.Items.Add(sound);
+
+        // Taskbar with this profile
+        var tb = new MenuItem { Header = "Taskbar", Icon = new TextBlock { Text = Osd.Taskbar, FontFamily = (FontFamily)FindResource("IconFont") } };
+        foreach (var (label, val) in new[] { ("Don't change", (bool?)null), ("Always shown", false), ("Hide automatically", true) })
+        {
+            var mi = new MenuItem { Header = label, IsCheckable = true, IsChecked = p.TaskbarAutoHide == val };
+            mi.Click += (_, _) => { p.TaskbarAutoHide = val; App.Current2.NotifyProfilesChanged(); };
+            tb.Items.Add(mi);
+        }
+        menu.Items.Add(tb);
         menu.Items.Add(new Separator());
         Item("Move up", "", () => Move(index, -1), index > 0);
         Item("Move down", "", () => Move(index, 1), index < S.Profiles.Count - 1);
