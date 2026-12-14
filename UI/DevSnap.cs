@@ -12,6 +12,9 @@ namespace ScreenShift.UI;
 /// </summary>
 public static class DevSnap
 {
+    public static readonly bool Active = SettingsStore.Dev && Environment.GetCommandLineArgs().Contains("--snap");
+    const double Scale = 1.5;   // sharper pictures for the README
+
     public static async Task Run(App app, Func<Window> showMain, Action<int> selectPage, Func<Window> showMenu, Func<Window> showFlyout)
     {
         var dir = Path.Combine(SettingsStore.Dir, "snaps");
@@ -65,7 +68,7 @@ public static class DevSnap
             dc.DrawRectangle(bg, null, new Rect(0, 0, width, height));
             dc.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, width, height));
         }
-        var bmp = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        var bmp = new RenderTargetBitmap((int)(width * Scale), (int)(height * Scale), 96 * Scale, 96 * Scale, PixelFormats.Pbgra32);
         bmp.Render(dv);
         var enc = new PngBitmapEncoder();
         enc.Frames.Add(BitmapFrame.Create(bmp));

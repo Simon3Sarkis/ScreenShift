@@ -452,6 +452,7 @@ public partial class MainWindow : Window
 
     void MarkConflicts()
     {
+        if (DevSnap.Active) return;   // the installed copy holds the same keys while pictures are taken
         var failed = Core.Engine.FailedHotkeys;
         foreach (var (id, box) in _boxes) box.Conflict = failed.Contains(id) && box.Hotkey != null;
     }
