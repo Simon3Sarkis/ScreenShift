@@ -14,7 +14,7 @@ public partial class App
 {
     const nuint CopyDataTag = 0x53534346;   // "SSCF"
 
-    static readonly string[] Commands = ["--apply", "--cycle", "--hdr", "--game-hdr", "--blackout", "--screens-off", "--emergency", "--brightness", "--taskbar", "--screensaver"];
+    static readonly string[] Commands = ["--apply", "--cycle", "--hdr", "--game-hdr", "--blackout", "--screens-off", "--emergency", "--brightness", "--taskbar", "--screensaver", "--hdr-tuning", "--oled-text"];
 
     public static string? CommandOf(string[] args)
     {
@@ -57,6 +57,8 @@ public partial class App
             case "--game-hdr": SetGameHdr(OnOff(Settings.GameHdr) == true); break;
             case "--taskbar": SetTaskbarAutoHide(OnOff(Taskbar.AutoHide) == true); break;
             case "--screensaver": SetScreensaver(OnOff(Screensaver.IsBlankOn) == true); break;
+            case "--hdr-tuning": SetHdrTuning(OnOff(HdrTuningOn) == true); break;
+            case "--oled-text": SetOledText(OnOff(Settings.OledText.Enabled) == true); break;
             case "--blackout": Engine.ToggleBlackout(); break;
             case "--screens-off": ScreenPower.SleepDisplays(); break;
             case "--emergency": Emergency(); break;

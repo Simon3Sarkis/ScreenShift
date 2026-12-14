@@ -28,6 +28,14 @@
                     <TextBlock Text="Games &amp; HDR" Margin="14,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE9E9;" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" />
+                    <TextBlock Text="HDR tuning" Margin="14,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE9F3;" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" />
+                    <TextBlock Text="G-SYNC &amp; VRR" Margin="14,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal">
                     <TextBlock Text="&#xE706;" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" />
                     <TextBlock Text="Monitor controls" Margin="14,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>

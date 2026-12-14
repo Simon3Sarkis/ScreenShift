@@ -8,7 +8,7 @@
 
 ScreenShift is a small Windows 11 tray app that saves your display layouts as profiles, switches between them with hotkeys,
 and protects you from the "black screen after switching" problem. It arranges your screens and sets the graphics driver's
-color output in one place, turns HDR on only while you play, controls your monitors' brightness and inputs, and helps
+color output in one place, turns HDR on only while you play, tunes the HDR picture and G-SYNC per screen, controls your monitors' brightness and inputs, and helps
 prevent OLED burn-in. Its headline feature is **DPI-aware cursor alignment**.
 
 ![Cursor alignment: Windows on its own vs ScreenShift](docs/cursor-alignment-diagram.svg)
@@ -102,6 +102,40 @@ the desktop stays in SDR and HDR turns on only while a game runs, then off again
 - Choose which screens get HDR, or let it follow the screen the game is on.
 - **HDR right now:** one switch and shortcut for Windows' "Use HDR" on every HDR screen, for a movie or a game that isn't in the list.
 
+## HDR tuning
+
+![HDR tuning](docs/hdr-tuning.png)
+
+Fixes the HDR picture on Windows, separately for every HDR screen. It installs an HDR color profile of the same kind the
+Windows HDR Calibration app makes, so the graphics card applies it to everything and nothing is injected into games. It
+builds on the profile you already use and puts that one back when you turn it off.
+
+- **Fix the washed-out desktop:** Windows shows normal content in HDR mode with a curve that lifts the shadows. Gamma 2.2
+  or 2.4 brings them back down. It pauses while a game from your list runs, because it would darken HDR games too.
+- **Brightness of normal content:** Windows' "SDR content brightness", in nits.
+- **Measure the screen:** three test pictures with real HDR brightness find the darkest level, the brightest highlight and
+  the brightest full screen. Windows passes these limits on to games.
+- **Squeeze highlights that are too bright,** for games that ignore the screen's limit.
+- **Picture sliders:** brightness, contrast, shadows, highlights, saturation, temperature and tint.
+
+This works on the finished picture. [RenoDX](https://github.com/clshortfuse/renodx) changes the shaders inside a game and can
+fix things there that no display setting can. They can be used together.
+
+## G-SYNC & VRR
+
+![G-SYNC & VRR](docs/gsync-vrr.png)
+
+- **Per screen (NVIDIA):** variable refresh on or off, frame doubling (LFC) on or off, and the lowest refresh rate to use. The
+  page shows the range and the frame rate at which doubling starts.
+- **All games (NVIDIA):** G-SYNC mode, V-Sync and a frame rate limit, with one button for the usual recommended combination.
+- **Windows:** variable refresh for older games and optimizations for windowed games. These work with every graphics card.
+- **Hidden NVIDIA driver settings:** when frame doubling starts, flicker smoothing, pointer refreshes and more. They're
+  undocumented, need admin rights for the moment they're written, and take effect after a driver or PC restart. Only values
+  your driver knows are shown, and **Undo all** restores what was there before.
+
+What the hidden settings do was worked out by [Orbmu2k](https://github.com/Orbmu2k/NvidiaGsyncTweaks) and u/PykeFeed. ScreenShift
+has its own implementation and leaves out the riskier ones.
+
 ## Monitor controls
 
 ![Monitor controls](docs/monitor-controls.png)
@@ -135,6 +169,10 @@ monitor off or change the display mode, so the screen keeps its signal: no re-sy
 - **Shortcuts:** one to black out right now (press it again or move the mouse to wake), one to turn the idle timer on or off.
 - **Never steals focus:** the black layer can't be activated, so the app you were using stays in front.
 
+**Fix colored edges on text,** mainly for older OLED panels. Windows' ClearType expects red, green and blue stripes side by side,
+which those panels don't have, so letters get colored edges. If you don't see any, you don't need this. One switch smooths text without color (or with less of it), only on the screens you pick,
+and can make letters a little stronger. Turning it off puts the old settings back. Apps have to be restarted to pick it up.
+
 **Taskbar auto-hide on a shortcut.** A taskbar that's always on screen is the classic OLED burn-in. Flip Windows' own
 "Automatically hide the taskbar" setting from the OLED care page, the tray, a hotkey or per profile. Or turn off
 **Show the taskbar on all screens** to keep it only on the main display, so an OLED next to it never shows one.
@@ -147,8 +185,8 @@ black-out turn the screens off instead of covering them with black.
 
 ## Lives in the tray
 
-**Left-click** the tray icon for a Windows 11-style flyout: switch profiles, quick tiles for HDR, game HDR, cursor
-alignment, idle black-out, the blank screensaver and the taskbar, brightness sliders, and black out or turn off the screens.
+**Left-click** the tray icon for a Windows 11-style flyout: switch profiles, quick tiles for HDR, game HDR, HDR
+tuning, the OLED text fix, cursor alignment, idle black-out, the blank screensaver and the taskbar, brightness sliders, and black out or turn off the screens.
 
 **Right-click** for a menu with the same things in a list (shortcuts shown next to each one; arrow keys work).
 **Double-click** opens the main window.
@@ -178,7 +216,8 @@ restarts. You can turn the daily check off and use **Check for updates** wheneve
 3. Optional: in ScreenShift > Settings, turn on **Start with Windows**.
 
 Notes:
-- Runs as a normal user. No admin rights, no installer. The only network access is the update check (see below), which you can turn off.
+- Runs as a normal user, no installer. Admin rights are only asked for if you change a hidden NVIDIA driver setting. The only network access is the update check (see below), which you can turn off.
+- Before deleting ScreenShift, turn off HDR tuning and the OLED text fix and use **Undo all** on the G-SYNC page, so Windows goes back to your own settings.
 - The exe isn't code-signed, so Windows SmartScreen may show "Windows protected your PC" the first time.
   Choose **More info > Run anyway**.
 - Windows 11 hides new tray icons behind the **^** arrow. To pin it: Settings > Personalization > Taskbar >
@@ -243,6 +282,8 @@ command is handed to it and done at once.
 | `--brightness <0-100> ["<screen>"]` | Monitor brightness over DDC/CI, for every screen or the one whose name contains `<screen>`. |
 | `--taskbar on\|off\|toggle` | Taskbar auto-hide. |
 | `--screensaver on\|off\|toggle` | The blank screensaver. |
+| `--hdr-tuning on\|off\|toggle` | HDR tuning on every HDR screen. |
+| `--oled-text on\|off\|toggle` | The OLED text fix. |
 | `--blackout` | Black out now (again to wake). |
 | `--screens-off` | Turn the screens off until you move the mouse. |
 | `--emergency` | Turn on every connected display. |
@@ -252,7 +293,7 @@ Other options:
 | Option | What it does |
 |---|---|
 | `--tray` | Start hidden in the tray. |
-| `--selftest` | Checks the cursor-mapping maths and lists every connected display, including ones that are off, with its scale, modes, driver color output and DDC/CI values. Changes nothing. Writes `%APPDATA%\ScreenShift\selftest.txt`. |
+| `--selftest` | Checks the cursor, HDR and G-SYNC maths and lists every connected display, including ones that are off, with its scale, modes, driver color output and DDC/CI values. Changes nothing. Writes `%APPDATA%\ScreenShift\selftest.txt`. |
 | `--update-dryrun` | Checks GitHub for a newer release, downloads and verifies it, but doesn't install. Writes `%APPDATA%\ScreenShift\update-dryrun.txt`. |
 | `--make-solo-profile <targetId> "<name>"` | Creates a profile with only that display on (target IDs come from `--selftest`), then switches back. Your screens blank briefly. Close the running ScreenShift first. |
 
@@ -262,6 +303,9 @@ Other options:
 - Windows 11 only (it may work on Windows 10, but that's untested).
 - Driver color output works with NVIDIA and AMD graphics. Intel doesn't offer a public way to set it, so on Intel the page only shows what the screen is getting.
 - Game HDR: a few games read the HDR state only when they first start. If one opens in SDR the first time, restart it once.
+- HDR tuning can't tell HDR games from the desktop: one setting applies to everything on the screen. Games are only recognised if they're in the Games & HDR list.
+- G-SYNC settings per screen and the hidden driver settings are NVIDIA only. A driver update can remove or change the hidden ones.
+- The OLED text fix covers apps that use Windows' text settings. Some apps draw text their own way, and older ones share one setting for the whole PC.
 - Virtual display drivers (from VR, streaming, or Android-emulator software) are a common source of display-switching trouble in general. If you don't use them, disabling them in Device Manager can help.
 
 ## License

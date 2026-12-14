@@ -68,7 +68,7 @@ public static unsafe class GameWatcher
         try
         {
             var s = _settings?.Invoke();
-            if (s == null || !s.GameHdr) return;
+            if (s == null || !(s.GameHdr || s.HdrTunes.Any(t => t is { Enabled: true, GammaInGames: false } && t.Gamma != HdrTuning.SdrGamma.Windows))) return;
             long now = Environment.TickCount64;
 
             foreach (var exe in RunningExes()) _running[exe] = now;
@@ -98,7 +98,7 @@ public static unsafe class GameWatcher
             }
 
             // Learning: an unknown app that stays fullscreen with a 3D renderer for a few seconds
-            if (s.GameAutoDetect && fg is { } f && IsCandidate(f, s))
+            if (s.GameHdr && s.GameAutoDetect && fg is { } f && IsCandidate(f, s))
             {
                 if (_candidate == f.Exe) _candidateTicks++;
                 else { _candidate = f.Exe; _candidateTicks = 1; }

@@ -16,7 +16,7 @@ public partial class MainWindow : Window
     bool _loading = true;
 
     // Navigation order (left column)
-    public const int NavProfiles = 0, NavLayout = 1, NavGames = 2, NavMonitors = 3, NavCursor = 4, NavOled = 5, NavSettings = 6;
+    public const int NavProfiles = 0, NavLayout = 1, NavGames = 2, NavHdr = 3, NavVrr = 4, NavMonitors = 5, NavCursor = 6, NavOled = 7, NavSettings = 8;
     readonly FrameworkElement[] _pages;
     readonly LayoutPage _layoutPage;
     readonly GamesPage _gamesPage;
@@ -49,7 +49,11 @@ public partial class MainWindow : Window
         Pages.Children.Add(_layoutPage);
         Pages.Children.Add(_gamesPage);
         Pages.Children.Add(_monitorsPage);
-        _pages = [PageProfiles, _layoutPage, _gamesPage, _monitorsPage, PageCursor, PageOled, PageSettings];
+        var hdrPage = new HdrPage(this) { Visibility = Visibility.Collapsed };
+        var vrrPage = new VrrPage(this) { Visibility = Visibility.Collapsed };
+        Pages.Children.Add(hdrPage);
+        Pages.Children.Add(vrrPage);
+        _pages = [PageProfiles, _layoutPage, _gamesPage, hdrPage, vrrPage, _monitorsPage, PageCursor, PageOled, PageSettings];
         BuildOledExtras();
         SwitchingExtras.Children.Add(Cards.Card("\uE7F4", "Switch profiles when screens are plugged in",
             "When a screen is connected or switched on and exactly the screens of a profile are there, that profile is applied. Turn it on per profile in its \u22EF menu.",

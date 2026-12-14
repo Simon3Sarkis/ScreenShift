@@ -28,6 +28,7 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (e.Args.Contains(Core.Vrr.NvTweaks.ElevatedArg)) { Shutdown(Core.Vrr.NvTweaks.RunElevated(e.Args)); return; }   // admin step, started by ourselves
         if (e.Args.Contains("--selftest")) { SelfTest.Run(); Shutdown(); return; }
         if (e.Args.Length >= 3 && e.Args[0] == "--make-solo-profile") { MakeSoloProfile(uint.Parse(e.Args[1]), e.Args[2]); Shutdown(); return; }
         if (e.Args.Contains("--update-dryrun")) { _ = UpdateDryRun(); return; }
@@ -81,6 +82,8 @@ public partial class App : Application
         UpdateTrayTip();
         StartGameWatcher();
         StartConnectWatcher();
+        StartPicture();
+        StartVrr();
         ScanMonitorsSoon(TimeSpan.FromSeconds(3));
         DisplaysChanged += () => ScanMonitorsSoon(TimeSpan.FromSeconds(4));
 
@@ -96,6 +99,7 @@ public partial class App : Application
         Task.Run(Updater.CleanupOldFiles);
         StartUpdateTimer();
 
+        if (SettingsStore.Dev && e.Args.Contains("--livetest")) _ = LiveTest.Run(this);
         if (SettingsStore.Dev && e.Args.Contains("--snap"))
             _ = DevSnap.Run(this, () => { ShowMain(); return _main!; }, i => _main?.SelectPage(i),
                 () => { ShowMenu(Popup.PrimaryCenter()); return _menu!; },

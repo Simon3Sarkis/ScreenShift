@@ -38,6 +38,9 @@ public static class SelfTest
         sb.AppendLine($"{(none ? "FAIL" : "PASS")}  outer edge is left alone");
 
         sb.AppendLine();
+        fails += PictureTest.Run(sb);
+
+        sb.AppendLine();
         sb.AppendLine("Live monitors:");
         try
         {
@@ -92,6 +95,7 @@ public static class SelfTest
         sb.AppendLine("Sound outputs: " + string.Join(", ", AudioDevices.Outputs().Select(a => a.Name + (a.IsDefault ? " (default)" : ""))));
         sb.AppendLine($"Running processes: {GameWatcher.RunningExes().Count}; screensaver blank={Screensaver.IsBlankOn} timeout={Screensaver.TimeoutMinutes} min; screens off after {ScreenPower.OffAfterMinutes} min");
 
+        PictureTest.Live(sb);
         int q = Native.Win32.SHQueryUserNotificationState(out int qs) == 0 ? qs : -1;
         sb.AppendLine($"Sound peak now: {AudioMeter.Peak():0.0000}, fullscreen state (QUNS): {q}, taskbar auto-hide: {Taskbar.AutoHide}");
         sb.AppendLine(fails == 0 ? "ALL PASSED" : $"{fails} FAILED");

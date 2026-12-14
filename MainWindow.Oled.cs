@@ -64,6 +64,8 @@ public partial class MainWindow
         OledExtras.Children.Add(Cards.Card("", "Turn screens off now", "Switches every screen off until you move the mouse or press a key.",
             Cards.Button("Turn off", ScreenPower.SleepDisplays, minWidth: 90)));
 
+        BuildOledText();
+
         _allTaskbars = Cards.Toggle(true, on =>
         {
             if (_oledExtrasLoading) return;
@@ -72,6 +74,56 @@ public partial class MainWindow
         });
         TaskbarExtras.Children.Add(Cards.Card("\uE7F4", "Show the taskbar on all screens",
             "Windows' own setting. Turn it off to keep the taskbar only on the main display, so an OLED next to it never shows one.", _allTaskbars));
+    }
+
+    // ------------------------------------------------------------ text
+
+    CheckBox? _textFix;
+    readonly StackPanel _textScreens = new() { Margin = new Thickness(0, 10, 0, 0) };
+
+    void BuildOledText()
+    {
+        OledExtras.Children.Add(Cards.Header("Text on OLED"));
+        _textFix = Cards.Toggle(S.OledText.Enabled, on => App.Current2.SetOledText(on));
+        OledExtras.Children.Add(Cards.Card("\uE8D2", "Fix colored edges on text",
+            "Windows sharpens text with ClearType, which expects red, green and blue stripes side by side. Older OLED panels lay their pixels out differently, so letters get green, red or purple edges. " +
+            "If you don't see colored edges on text, you don't need this. " +
+            "Apps have to be restarted to pick it up, some only after signing out. Chrome, Edge and other apps that draw their own text may need their own setting.",
+            _textFix, _textScreens));
+
+        void Update() { if (S.OledText.Enabled) App.Current2.SetOledText(true); else App.Current2.SaveSettings(); }
+        OledExtras.Children.Add(Cards.Card("\uE8D3", "Text smoothing",
+            "\"No color\" removes the edges completely. \"Less color\" keeps some ClearType sharpness with faint edges.",
+            Cards.Combo(new[] { ("No color (recommended)", TextFixMode.NoFringes), ("Less color, sharper", TextFixMode.Softer) }, S.OledText.Mode, m => { S.OledText.Mode = m; Update(); }, 210)));
+        OledExtras.Children.Add(Cards.Card("\uE8DD", "Text strength",
+            "Makes letters a little darker and bolder when they look thin without ClearType.",
+            Cards.Combo(new[] { ("Normal", TextWeight.Normal), ("Stronger", TextWeight.Strong), ("Strongest", TextWeight.Strongest) }, S.OledText.Weight, w => { S.OledText.Weight = w; Update(); }, 210)));
+        App.Current2.PictureChanged += () => { if (_textFix != null) _textFix.IsChecked = S.OledText.Enabled; };
+    }
+
+    void LoadOledText()
+    {
+        _textFix!.IsChecked = S.OledText.Enabled;
+        var screens = Monitors.Identify().OrderBy(i => i.Key).Select(i => (i.Value.DevicePath, i.Value.Name)).ToList();
+        foreach (var path in S.OledText.Screens)
+            if (!screens.Any(x => x.DevicePath.Equals(path, StringComparison.OrdinalIgnoreCase)))
+                screens.Add((path, (S.Profiles.SelectMany(p => p.Monitors).FirstOrDefault(m => m.DevicePath.Equals(path, StringComparison.OrdinalIgnoreCase))?.Name ?? "Screen") + " (off right now)"));
+        _textScreens.Children.Clear();
+        _textScreens.Visibility = screens.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (screens.Count < 2) return;
+        _textScreens.Children.Add(Cards.Desc("Tick your OLED screens, or none for all of them. Older apps have one setting for the whole PC, which follows the main display.", 0));
+        var wrap = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        foreach (var (path, name) in screens)
+        {
+            var cb = new CheckBox { Content = name, Tag = path, Margin = new Thickness(0, 0, 24, 0), IsChecked = S.OledText.Screens.Contains(path, StringComparer.OrdinalIgnoreCase) };
+            cb.Click += (_, _) =>
+            {
+                S.OledText.Screens = wrap.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag).ToList();
+                if (S.OledText.Enabled) App.Current2.SetOledText(true); else App.Current2.SaveSettings();
+            };
+            wrap.Children.Add(cb);
+        }
+        _textScreens.Children.Add(wrap);
     }
 
     void LoadOledExtras()
@@ -86,6 +138,7 @@ public partial class MainWindow
             SelectNearest(_offAfter!, ScreenPower.OffAfterMinutes);
             _sleepMode!.IsChecked = S.BlackoutSleepsScreens;
             _allTaskbars!.IsChecked = Core.Taskbar.OnAllDisplays;
+            LoadOledText();
             bool policy = Screensaver.ManagedByPolicy;
             _ssToggle.IsEnabled = _ssMinutes!.IsEnabled = _ssLock.IsEnabled = !policy;
             if (_ssDesc != null)

@@ -62,14 +62,14 @@ public partial class App
         _games[rule.Exe] = session;
 
         // Layout first: applying a profile restores that profile's own HDR state.
-        if (rule.ProfileId != null && Settings.Profiles.FirstOrDefault(p => p.Id == rule.ProfileId) is { } profile && Settings.LastProfileId != profile.Id)
+        if (Settings.GameHdr && rule.ProfileId != null && Settings.Profiles.FirstOrDefault(p => p.Id == rule.ProfileId) is { } profile && Settings.LastProfileId != profile.Id)
         {
             session.ProfileBefore = Settings.LastProfileId;
             session.SwitchedProfile = true;
             await ApplyProfile(profile, confirm: false);
         }
 
-        if (rule.Hdr)
+        if (Settings.GameHdr && rule.Hdr)   // with game HDR off, games are only watched to pause the HDR desktop curve
         {
             var screens = GameScreens(gdi);
             var changed = await Task.Run(() => Hdr.Set(true, screens));

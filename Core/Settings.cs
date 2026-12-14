@@ -113,6 +113,19 @@ public sealed class GameRule
     public DateTime Added { get; set; } = DateTime.Now;
 }
 
+/// <summary>Variable refresh on one screen (NVIDIA).</summary>
+public sealed class VrrScreen
+{
+    public string DevicePath { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool VrrOff { get; set; }
+    /// <summary>Never show a frame twice, even below the monitor's lowest refresh rate.</summary>
+    public bool NoDoubling { get; set; }
+    /// <summary>Lowest refresh rate to use. 0 = the monitor's own.</summary>
+    public int MinHz { get; set; }
+    public bool IsDefault => !VrrOff && !NoDoubling && MinHz == 0;
+}
+
 public enum BridgeMode { Proportional = 0, ScaledTop = 1, ScaledCenter = 2, ScaledBottom = 3 }
 
 public sealed class AppSettings
@@ -158,6 +171,13 @@ public sealed class AppSettings
 
     // Windows screensaver (what it was before ScreenShift set the blank one)
     public string? ScreensaverPrevious { get; set; }
+
+    // Picture: HDR tuning, variable refresh, text
+    public List<HdrTuning.HdrTune> HdrTunes { get; set; } = [];
+    public List<VrrScreen> VrrScreens { get; set; } = [];
+    public OledTextSettings OledText { get; set; } = new();
+    /// <summary>NVIDIA driver values as they were before ScreenShift first changed them (null = not set).</summary>
+    public Dictionary<string, uint?> NvTweaksBefore { get; set; } = [];
 
     // Profile switching
     public bool AutoSwitchOnConnect { get; set; } = true;
@@ -211,6 +231,7 @@ public static class SettingsStore
                 if (s != null)
                 {
                     s.Profiles ??= []; s.BlackoutMonitors ??= []; s.Games ??= []; s.GameIgnore ??= []; s.GameHdrScreens ??= [];
+                    s.HdrTunes ??= []; s.VrrScreens ??= []; s.OledText ??= new(); s.NvTweaksBefore ??= [];
                     foreach (var p0 in s.Profiles) p0.Colors ??= [];
                     return s;
                 }
