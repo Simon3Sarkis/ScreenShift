@@ -16,14 +16,16 @@ public static unsafe class Blackout
     const int IdlePollMs = 1000, ActivePollMs = 100, FadeMs = 900, GraceMs = 900;
 
     // Configuration: written from the UI thread, read on the engine thread.
-    static volatile bool _idleEnabled, _skipWhenBusy = true, _sleepMode;
-    static volatile int _timeoutMs = 5 * 60_000;
+    static volatile bool _idleEnabled, _skipWhenBusy = true, _sleepMode, _idleDim;
+    static volatile int _timeoutMs = 5 * 60_000, _idleDimPercent = 20;
     static volatile string[] _monitors = [];   // device paths; empty = every screen
 
     static nint _engine, _inst;
     static readonly List<nint> _windows = [];
-    static long _lastSoundAt = long.MinValue / 2, _shownAt, _graceUntil, _baseline, _triggeredFor = -1, _loggedBusyFor = -1;
-    static bool _fading;
+    static long _lastSoundAt = long.MinValue / 2, _shownAt, _graceUntil, _baseline, _triggeredFor = -1, _dimmedFor = -1, _loggedBusyFor = -1;
+    static bool _fading, _dimmed;
+    static readonly List<(DdcMonitor Mon, int Brightness)> _dimDdc = [];
+    static readonly List<(HdrTuning.HdrTarget Target, double White)> _dimSdr = [];
     static int _ticks;
     static readonly XINPUT_STATE[] _padStates = new XINPUT_STATE[4];
     static readonly bool[] _padConnected = new bool[4];
@@ -32,13 +34,15 @@ public static unsafe class Blackout
 
     public static bool IsActive => _windows.Count > 0;
 
-    public static void Configure(bool idleEnabled, int minutes, IEnumerable<string> monitors, bool skipWhenBusy, bool sleepMode)
+    public static void Configure(bool idleEnabled, int minutes, IEnumerable<string> monitors, bool skipWhenBusy, bool sleepMode, bool idleDim = false, int idleDimPercent = 20)
     {
         _sleepMode = sleepMode;
         _idleEnabled = idleEnabled;
         _timeoutMs = Math.Clamp(minutes, 1, 240) * 60_000;
         _monitors = monitors.ToArray();
         _skipWhenBusy = skipWhenBusy;
+        _idleDim = idleDim;
+        _idleDimPercent = Math.Clamp(idleDimPercent, 5, 80);
     }
 
     /// <summary>Engine thread: register the window class.</summary>
@@ -60,7 +64,8 @@ public static unsafe class Blackout
     /// <summary>Engine thread: (re)start or stop the idle timer after a settings change.</summary>
     public static void ApplyConfig()
     {
-        if (_idleEnabled) { _triggeredFor = -1; SetTimer(_engine, TimerIdle, IdlePollMs, 0); }
+        RestoreDim();
+        if (_idleEnabled) { _triggeredFor = _dimmedFor = -1; SetTimer(_engine, TimerIdle, IdlePollMs, 0); }
         else KillTimer(_engine, TimerIdle);
     }
 
@@ -78,11 +83,24 @@ public static unsafe class Blackout
 
     static void IdleTick()
     {
-        if (IsActive || !_idleEnabled) return;
         long act = Activity();
+        if (_dimmed && act != _dimmedFor) RestoreDim();
+        if (IsActive || !_idleEnabled) return;
         long idle = Environment.TickCount64 - act;
-        // Listen for sound during the last 10 s before the timeout and while waiting, once a second.
-        if (_skipWhenBusy && idle >= _timeoutMs - 10_000 && AudioMeter.Peak() > 0.0005f) _lastSoundAt = Environment.TickCount64;
+        // Listen for sound during the last 10 s before dim/timeout and while waiting, once a second.
+        long dimAt = _idleDim ? Math.Max(15_000, _timeoutMs / 2) : _timeoutMs;
+        if (_skipWhenBusy && idle >= dimAt - 10_000 && AudioMeter.Peak() > 0.0005f) _lastSoundAt = Environment.TickCount64;
+
+        // Optional pre-blackout dim halfway to the timeout
+        if (_idleDim && !_dimmed && idle >= dimAt && idle < _timeoutMs && act != _dimmedFor && act != _triggeredFor)
+        {
+            if (!(_skipWhenBusy && BusyReason() != null))
+            {
+                _dimmedFor = act;
+                StartDim();
+            }
+        }
+
         if (idle < _timeoutMs || act == _triggeredFor) return;
         if (_skipWhenBusy && BusyReason() is { } why)
         {
@@ -93,11 +111,60 @@ public static unsafe class Blackout
         _triggeredFor = act;   // one black-out per idle period
         if (_sleepMode)
         {
+            RestoreDim();
             Log.Write($"Idle {idle / 60_000} min: turning screens off");
             Engine.SleepDisplays();
             return;
         }
         Show(fade: true, reason: $"idle {idle / 60_000} min");
+    }
+
+    static void StartDim()
+    {
+        _dimmed = true;
+        var wanted = _monitors;
+        int pct = _idleDimPercent;
+        Task.Run(() =>
+        {
+            bool Match(string dev) => wanted.Length == 0 || wanted.Contains(dev, StringComparer.OrdinalIgnoreCase);
+            var handled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in HdrTuning.HdrTuner.Targets().Where(x => x.On && Match(x.DevicePath)))
+            {
+                double cur = HdrTuning.HdrTuner.SdrWhite(t);
+                if (cur <= 84) continue;
+                double low = Math.Max(80, Math.Round(80 + (cur - 80) * pct / 100.0));
+                if (HdrTuning.HdrTuner.SetSdrWhite(t, low))
+                {
+                    lock (_dimSdr) _dimSdr.Add((t, cur));
+                    handled.Add(t.DevicePath);
+                }
+            }
+            foreach (var m in Ddc.Cached.Where(m => m.Brightness > 0 && Match(m.DevicePath) && !handled.Contains(m.DevicePath)))
+            {
+                int cur = m.Brightness;
+                int low = Math.Clamp((int)Math.Round(cur * pct / 100.0), 0, cur);
+                if (low < cur && Ddc.SetBrightness(m, low))
+                    lock (_dimDdc) _dimDdc.Add((m, cur));
+            }
+            Log.Write($"Idle dim to {pct}% applied");
+        });
+    }
+
+    public static void RestoreDim()
+    {
+        if (!_dimmed) return;
+        _dimmed = false;
+        List<(HdrTuning.HdrTarget, double)> sdr;
+        List<(DdcMonitor, int)> ddc;
+        lock (_dimSdr) { sdr = [.. _dimSdr]; _dimSdr.Clear(); }
+        lock (_dimDdc) { ddc = [.. _dimDdc]; _dimDdc.Clear(); }
+        if (sdr.Count == 0 && ddc.Count == 0) return;
+        Task.Run(() =>
+        {
+            foreach (var (t, w) in sdr) HdrTuning.HdrTuner.SetSdrWhite(t, w);
+            foreach (var (m, b) in ddc) Ddc.SetBrightness(m, b);
+            Log.Write("Idle dim restored");
+        });
     }
 
     static void ActiveTick()
@@ -146,6 +213,7 @@ public static unsafe class Blackout
 
     public static void Hide(string reason)
     {
+        RestoreDim();
         if (!IsActive) return;
         KillTimer(_engine, TimerActive);
         foreach (var w in _windows) DestroyWindow(w);

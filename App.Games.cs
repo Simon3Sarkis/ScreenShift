@@ -12,6 +12,7 @@ public partial class App
         public List<string> HdrScreens = [];      // device paths whose HDR we turned on
         public string? ProfileBefore;             // profile to go back to
         public bool SwitchedProfile;
+        public string? HdrPreset;                 // per-game HDR preset active during this session
     }
 
     readonly Dictionary<string, GameSession> _games = new(StringComparer.OrdinalIgnoreCase);
@@ -32,7 +33,7 @@ public partial class App
     {
         var s = Settings;
         var all = new List<Hotkey?> { s.BridgeToggleHotkey, s.CycleHotkey, s.EmergencyHotkey, s.BlackoutHotkey, s.IdleBlackoutToggleHotkey,
-                                      s.TaskbarToggleHotkey, s.HdrHotkey, s.GameHdrHotkey };
+                                      s.TaskbarToggleHotkey, s.HdrHotkey, s.HdrTuningHotkey, s.GameHdrHotkey };
         all.AddRange(s.Profiles.Select(p => p.Hotkey));
         return all.OfType<Hotkey>().ToList();
     }
@@ -58,8 +59,15 @@ public partial class App
 
     async Task OnGameStarted(GameRule rule, string? gdi)
     {
-        var session = new GameSession();
+        var session = new GameSession { HdrPreset = rule.HdrPreset };
         _games[rule.Exe] = session;
+
+        // Apply per-game HDR look preset if assigned
+        if (!string.IsNullOrWhiteSpace(rule.HdrPreset) && FindHdrPreset(rule.HdrPreset) is { } preset)
+        {
+            Core.HdrTuning.HdrTuner.ActiveGamePreset = preset;
+            Log.Write($"Per-game HDR preset '{preset.Name}' active for {rule.Name}");
+        }
 
         // Layout first: applying a profile restores that profile's own HDR state.
         if (Settings.GameHdr && rule.ProfileId != null && Settings.Profiles.FirstOrDefault(p => p.Id == rule.ProfileId) is { } profile && Settings.LastProfileId != profile.Id)
@@ -87,6 +95,10 @@ public partial class App
     async Task OnGameStopped(GameRule rule)
     {
         if (!_games.Remove(rule.Exe, out var session)) return;
+
+        // Recompute active per-game HDR preset from any remaining running game (or clear back to desktop look)
+        var nextPresetName = _games.Values.Select(g => g.HdrPreset).LastOrDefault(p => !string.IsNullOrWhiteSpace(p));
+        Core.HdrTuning.HdrTuner.ActiveGamePreset = FindHdrPreset(nextPresetName);
 
         // Only turn HDR off on screens we turned on, and that no other running game still wants.
         var stillWanted = _games.Values.SelectMany(g => g.HdrScreens).ToHashSet(StringComparer.OrdinalIgnoreCase);

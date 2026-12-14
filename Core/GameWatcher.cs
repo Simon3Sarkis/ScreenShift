@@ -19,14 +19,33 @@ public static unsafe class GameWatcher
     public static event Action<GameRule>? Stopped;
     /// <summary>(exe file name, full path, GDI name of its screen) for an unknown fullscreen 3D app.</summary>
     public static event Action<string, string, string>? FullscreenDetected;
+    /// <summary>True when a fullscreen video player (or fullscreen browser playing audio) is active.</summary>
+    public static event Action<bool>? VideoRunningChanged;
 
     static Timer? _timer;
     static Func<AppSettings>? _settings;
     static readonly Dictionary<string, long> _running = new(StringComparer.OrdinalIgnoreCase);   // exe -> last seen tick
-    static readonly HashSet<string> _active = new(StringComparer.OrdinalIgnoreCase);              // rules currently "on"
+    static readonly HashSet<string> _active = new(StringComparer.OrdinalIgnoreCase);              // rule keys currently "on"
     static readonly HashSet<string> _rejected = new(StringComparer.OrdinalIgnoreCase);            // checked, not a game (this session)
     static string? _candidate; static int _candidateTicks;
+    static bool _videoRunning;
     static int _busy;
+
+    /// <summary>Dedicated video players that often play HDR movies fullscreen.</summary>
+    static readonly HashSet<string> VideoPlayers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "vlc.exe", "mpv.exe", "mpc-hc64.exe", "mpc-hc.exe", "mpc-be64.exe", "potplayermini64.exe", "potplayer.exe",
+        "kodi.exe", "plex.exe", "plex htpc.exe", "jellyfinmediaplayer.exe", "wmplayer.exe", "microsoft.media.player.exe",
+        "video.ui.exe", "netflix.exe", "stremio.exe", "powerdvd.exe",
+    };
+
+    static readonly HashSet<string> Browsers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "arc.exe",
+    };
+
+    /// <summary>True while a fullscreen video player (or fullscreen browser with audio) is active.</summary>
+    public static bool VideoRunning => _videoRunning;
 
     /// <summary>Exes that are fullscreen a lot but aren't games: browsers, video players, presentations, calls.</summary>
     static readonly HashSet<string> NotGames = new(StringComparer.OrdinalIgnoreCase)
@@ -59,7 +78,24 @@ public static unsafe class GameWatcher
         lock (_active) { ended = _active.ToList(); _active.Clear(); }
         var s = _settings?.Invoke();
         foreach (var exe in ended)
-            if (s?.Games.FirstOrDefault(g => g.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase)) is { } rule) Stopped?.Invoke(rule);
+            if (s?.Games.FirstOrDefault(g => RuleKey(g).Equals(exe, StringComparison.OrdinalIgnoreCase)) is { } rule) Stopped?.Invoke(rule);
+    }
+
+    static string RuleKey(GameRule r) => !string.IsNullOrWhiteSpace(r.Path) ? r.Path : r.Exe;
+
+    static bool MatchesPath(GameRule rule, Dictionary<string, List<uint>> procs)
+    {
+        if (string.IsNullOrWhiteSpace(rule.Path)) return true;
+        if (!procs.TryGetValue(rule.Exe, out var pids)) return false;
+        bool anyReadable = false;
+        foreach (var pid in pids)
+        {
+            var p = ProcessPath(pid);
+            if (p.Length == 0) continue;   // anti-cheat / elevated process: can't read path, fall back to exe match
+            anyReadable = true;
+            if (p.Equals(rule.Path, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return !anyReadable;
     }
 
     static void Tick()
@@ -68,33 +104,46 @@ public static unsafe class GameWatcher
         try
         {
             var s = _settings?.Invoke();
-            if (s == null || !(s.GameHdr || s.HdrTunes.Any(t => t is { Enabled: true, GammaInGames: false } && t.Gamma != HdrTuning.SdrGamma.Windows))) return;
+            bool watchVideo = s != null && s.HdrTunes.Any(t => t is { Enabled: true, PauseInVideo: true } && t.Gamma != HdrTuning.SdrGamma.Windows);
+            if (s == null || !(s.GameHdr || watchVideo || s.HdrTunes.Any(t => t is { Enabled: true, GammaInGames: false } && t.Gamma != HdrTuning.SdrGamma.Windows))) return;
             long now = Environment.TickCount64;
 
-            foreach (var exe in RunningExes()) _running[exe] = now;
+            var procs = RunningProcesses();
+            foreach (var exe in procs.Keys) _running[exe] = now;
             foreach (var stale in _running.Where(kv => now - kv.Value > 60_000).Select(kv => kv.Key).ToList()) _running.Remove(stale);
 
-            // Rules: started / stopped
+            // Rules: started / stopped (match by full path when saved, so generic exe names don't collide)
             var fg = Foreground();
             foreach (var rule in s.Games.ToList())
             {
                 if (!rule.Enabled || rule.Exe.Length == 0) continue;
                 bool seen = _running.TryGetValue(rule.Exe, out long last);
-                bool running = seen && now - last < PollMs * 2;
+                bool running = seen && now - last < PollMs * 2 && MatchesPath(rule, procs);
+                if (running) _running[RuleKey(rule)] = now;
+                else _running.TryGetValue(RuleKey(rule), out last);
                 bool wasActive;
-                lock (_active) wasActive = _active.Contains(rule.Exe);
+                lock (_active) wasActive = _active.Contains(RuleKey(rule));
                 if (running && !wasActive)
                 {
-                    lock (_active) _active.Add(rule.Exe);
+                    lock (_active) _active.Add(RuleKey(rule));
                     Log.Write($"Game started: {rule.Name} ({rule.Exe})");
                     Started?.Invoke(rule, fg?.Exe.Equals(rule.Exe, StringComparison.OrdinalIgnoreCase) == true ? fg.Value.Gdi : null);
                 }
-                else if (!running && wasActive && (!seen || now - last > StopGraceMs))   // grace: launchers that restart the game
+                else if (!running && wasActive && (last == 0 || now - last > StopGraceMs))   // grace: launchers that restart the game
                 {
-                    lock (_active) _active.Remove(rule.Exe);
+                    lock (_active) _active.Remove(RuleKey(rule));
                     Log.Write($"Game closed: {rule.Name} ({rule.Exe})");
                     Stopped?.Invoke(rule);
                 }
+            }
+
+            // Fullscreen HDR video detection (video players, or fullscreen browser playing audio)
+            bool vid = watchVideo && fg is { } vf && (VideoPlayers.Contains(vf.Exe) || (Browsers.Contains(vf.Exe) && AudioMeter.Peak() > 0.0005f));
+            if (vid != _videoRunning)
+            {
+                _videoRunning = vid;
+                Log.Write(vid ? $"Fullscreen video detected ({fg?.Exe}): pausing HDR desktop curve" : "Fullscreen video ended");
+                VideoRunningChanged?.Invoke(vid);
             }
 
             // Learning: an unknown app that stays fullscreen with a 3D renderer for a few seconds
@@ -179,18 +228,25 @@ public static unsafe class GameWatcher
     }
 
     /// <summary>File names of every running process (one cheap snapshot).</summary>
-    public static HashSet<string> RunningExes()
+    public static HashSet<string> RunningExes() => new(RunningProcesses().Keys, StringComparer.OrdinalIgnoreCase);
+
+    static Dictionary<string, List<uint>> RunningProcesses()
     {
-        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<string, List<uint>>(StringComparer.OrdinalIgnoreCase);
         var snap = CreateToolhelp32Snapshot(0x2 /*SNAPPROCESS*/, 0);
-        if (snap == -1 || snap == 0) return set;
+        if (snap == -1 || snap == 0) return map;
         try
         {
             var e = new PROCESSENTRY32W { dwSize = (uint)sizeof(PROCESSENTRY32W) };
-            for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e)) set.Add(new string(e.szExeFile));
+            for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e))
+            {
+                var name = new string(e.szExeFile);
+                if (!map.TryGetValue(name, out var list)) map[name] = list = [];
+                list.Add(e.th32ProcessID);
+            }
         }
         finally { CloseHandle(snap); }
-        return set;
+        return map;
     }
 
     // ---- native

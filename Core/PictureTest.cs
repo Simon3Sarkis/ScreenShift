@@ -33,38 +33,86 @@ static class PictureTest
         Check("SDR curve fix leaves highlights alone", Near(HdrCurve.Tone(600, g22, 200, 800, true), 600, 1e-6) && Near(HdrCurve.Tone(200, g22, 200, 800, true), 200, 1e-6));
         Check("SDR curve fix pauses in games", Near(HdrCurve.Tone(srgb, g22, 200, 800, false), srgb, 1e-6));
 
+        // BT.1886 near-black protection and smooth sdrWhite boundary
+        var bt = new HdrTune { Gamma = SdrGamma.Bt1886 };
+        double btDark = HdrCurve.Tone(0.05, bt, 200, 800, true, 0.002);
+        double g24Dark = HdrCurve.Tone(0.05, new HdrTune { Gamma = SdrGamma.Gamma24 }, 200, 800, true);
+        Check("BT.1886 protects near-black and anchors ends", HdrCurve.Tone(0, bt, 200, 800, true) == 0 && Near(HdrCurve.Tone(200, bt, 200, 800, true), 200, 1e-6) && btDark > g24Dark,
+            $"0.05 nits: BT.1886={btDark:0.0000}, G2.4={g24Dark:0.0000}");
+
+        // Raised-black floor subtraction: zeroes <= bf, preserves midtones & highlights
+        var bfTune = new HdrTune { Gamma = SdrGamma.Windows, BlackFloor = 32 }; // ~0.0512 nits
+        double bfNits = HdrCurve.BlackFloorNits(32);
+        Check("black floor fix", HdrCurve.Tone(bfNits * 0.9, bfTune, 200, 800, false) == 0 && HdrCurve.Tone(bfNits * 2, bfTune, 200, 800, false) > 0 && Near(HdrCurve.Tone(100, bfTune, 200, 800, false), 100, 0.005),
+            $"bf={bfNits:0.000} nits");
+
         Check("highlight roll-off", Near(HdrCurve.RollOff(4000, 4000, 800), 800, 0.005) && Near(HdrCurve.RollOff(20, 4000, 800), 20, 0.01) && HdrCurve.RollOff(1500, 4000, 800) < 800,
             $"4000 -> {HdrCurve.RollOff(4000, 4000, 800):0}, 1000 -> {HdrCurve.RollOff(1000, 4000, 800):0}, 20 -> {HdrCurve.RollOff(20, 4000, 800):0.0} nits");
 
+        // Soft-clip peak prevents Brightness boosts from clipping past PeakNits
+        var brightBoost = new HdrTune { Gamma = SdrGamma.Windows, Brightness = 60, SoftClipPeak = true };
+        double softPeak = HdrCurve.Tone(800, brightBoost, 200, 800, false);
+        Check("soft-clip protects peak highlights", softPeak <= 801 && softPeak > 700, $"800 -> {softPeak:0} nits");
+
         // Every slider at both ends: the curve must keep rising, or gradients would break up
         string bad = "";
+        foreach (var gm in new[] { SdrGamma.Windows, SdrGamma.Gamma22, SdrGamma.Bt1886 })
+        foreach (int bf in new[] { 0, 50, 100 })
         foreach (int c in new[] { -100, 0, 100 }) foreach (int sh in new[] { -100, 0, 100 }) foreach (int h in new[] { -100, 0, 100 }) foreach (int b in new[] { -100, 0, 100 }) foreach (int r in new[] { 0, 4000 })
         {
-            var t = new HdrTune { Contrast = c, Shadows = sh, Highlights = h, Brightness = b, RollOff = r };
+            var t = new HdrTune { Gamma = gm, BlackFloor = bf, Contrast = c, Shadows = sh, Highlights = h, Brightness = b, RollOff = r, SoftClipPeak = true };
             double last = -1;
-            for (int i = 0; i <= 512; i++)
+            for (int i = 0; i <= 256; i++)
             {
-                double v = HdrCurve.Tone(HdrCurve.PqToNits(i / 512.0), t, 200, 800, true);
-                if (v < last - 1e-9 || double.IsNaN(v)) { bad = $"contrast {c}, shadows {sh}, highlights {h}, brightness {b}, roll-off {r} at {i}"; break; }
+                double v = HdrCurve.Tone(HdrCurve.PqToNits(i / 256.0), t, 200, 800, true, 0.002);
+                if (v < last - 1e-9 || double.IsNaN(v)) { bad = $"gamma {gm}, bf {bf}, contrast {c}, shadows {sh}, highlights {h}, brightness {b}, roll-off {r} at {i}"; break; }
                 last = v;
             }
+            if (bad.Length > 0) break;
         }
         Check("curve always rises with sliders at their limits", bad.Length == 0, bad);
 
-        // White must stay neutral when saturation changes
+        // White must stay neutral when saturation changes; Kelvin = 6500K at 0
         var sat = HdrCurve.Matrix(new HdrTune { Saturation = 100 });
         double[] w = [0.9504559, 1, 1.0890578];
         var wo = Enumerable.Range(0, 3).Select(r => sat[r * 3] * w[0] + sat[r * 3 + 1] * w[1] + sat[r * 3 + 2] * w[2]).ToArray();
-        Check("saturation keeps white neutral", wo.Zip(w).All(p => Near(p.First, p.Second, 0.001)));
+        Check("saturation keeps white neutral", wo.Zip(w).All(p => Near(p.First, p.Second, 0.001)) && HdrCurve.KelvinFor(0) == 6500);
 
-        // Profile file: write, read back
-        var tune = new HdrTune { Saturation = 20, Contrast = 10 };
+        // SDR sRGB clamp matrix: identity on sRGB, keeps D65 white neutral on DCI-P3, valid Windows ICC
+        double[] srgbPrim = [0.640, 0.330, 0.300, 0.600, 0.150, 0.060, 0.3127, 0.3290];
+        double[] p3Prim = [0.680, 0.320, 0.265, 0.690, 0.150, 0.060, 0.3127, 0.3290];
+        var srgbId = HdrIcc.SrgbClampMatrix(srgbPrim);
+        var p3Clamp = HdrIcc.SrgbClampMatrix(p3Prim);
+        var p3White = Enumerable.Range(0, 3).Select(r => p3Clamp[r * 3] * w[0] + p3Clamp[r * 3 + 1] * w[1] + p3Clamp[r * 3 + 2] * w[2]).ToArray();
+        var sdrBytes = HdrIcc.Write(HdrTuner.BuildSdrClamp(p3Prim), "SDR clamp test");
+        Check("SDR sRGB clamp matrix & profile", srgbId.Select((v, i) => Math.Abs(v - (i % 4 == 0 ? 1 : 0))).Max() < 1e-4
+            && p3White.Zip(w).All(p => Near(p.First, p.Second, 0.001)) && HdrTuner.IsValid(sdrBytes) && HdrIcc.GamutAreaRatio(p3Prim) > 1.25);
+
+        // Profile file: write, read back (including lumi X=0,Y=Full,Z=0 and 4th MHC2 matrix offset column)
+        var tune = new HdrTune { Saturation = 20, Contrast = 10, Temperature = 25, GreenGain = -10 };
         var data = HdrTuner.Build(tune, null, (0.001, 800, 250), 200, true, null);
+        data.MatrixOffset = [0.001, -0.002, 0.003];
         var bytes = HdrIcc.Write(data, "test");
         var back = HdrIcc.Read(bytes);
-        Check("profile file round trip", back is { Luts: not null } && Near(back.PeakNits, 800, 1e-4) && Near(back.FullFrameNits, 250, 1e-4) && back.ColorTags.Count == 5
-            && back.Matrix.Zip(data.Matrix).All(p => Math.Abs(p.First - p.Second) < 1e-4) && back.Luts[1].Zip(data.Luts![1]).All(p => Math.Abs(p.First - p.Second) < 1e-4));
+        // Verify ICC lumi tag has X=0, Z=0 per ICC.1 spec
+        int lumiIdx = bytes.AsSpan().IndexOf("lumi"u8);
+        int lumiOff = lumiIdx > 0 ? System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(lumiIdx + 4)) : 0;
+        bool lumiSpecOk = lumiOff > 0 && System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(lumiOff + 8)) == 0
+            && System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(lumiOff + 16)) == 0;
+        Check("profile file round trip & ICC lumi spec", back is { Luts: not null } && lumiSpecOk
+            && Near(back.PeakNits, 800, 1e-4) && Near(back.FullFrameNits, 250, 1e-4) && back.ColorTags.Count == 5
+            && back.Matrix.Zip(data.Matrix).All(p => Math.Abs(p.First - p.Second) < 1e-4)
+            && back.MatrixOffset.Zip(data.MatrixOffset).All(p => Math.Abs(p.First - p.Second) < 1e-4)
+            && back.Luts[1].Zip(data.Luts![1]).All(p => Math.Abs(p.First - p.Second) < 1e-4));
         Check("Windows accepts the profile file", HdrTuner.IsValid(bytes));
+
+        // OLED text presets & DirectWrite offscreen renderer
+        var ot = new OledTextSettings();
+        ot.ApplyPreset(OledPanelPreset.QdOled);
+        var vals = OledText.ValuesFor(ot);
+        var rendered = Native.DirectWrite.RenderPixels(120, 40, 96, true, 1.9f, 1.0f, 1.8f, 0f, 0, [new("Segoe UI", 12, 400, "OLED", 8)]);
+        Check("OLED text preset & DirectWrite render", vals["PixelStructure"] == 0 && vals["ClearTypeLevel"] == 0 && vals["GammaLevel"] == 1900 && vals["GrayscaleEnhancedContrastLevel"] == 180
+            && rendered is { Length: 120 * 40 * 4 } && rendered.Any(b => b > 30));
 
         // Variable refresh
         Check("frame doubling threshold (NVIDIA default, 240 Hz)", Math.Abs(LfcMath.DoublesBelow(240, 48, NvTweaks.SplitDefault) - 58.4) < 0.5, $"{LfcMath.DoublesBelow(240, 48, NvTweaks.SplitDefault):0.0} FPS");
@@ -129,6 +177,8 @@ static class PictureTest
             sb.AppendLine($"  NVIDIA cards: {string.Join("; ", NvTweaks.Adapters().Select(a => a.Key))}");
             sb.AppendLine($"  hidden values set: [{string.Join(", ", NvTweaks.Read().Select(k => $"{k.Key}={k.Value}"))}], known to this driver: {NvTweaks.KnownToDriver().Count} of {NvTweaks.All.Length}");
             sb.AppendLine($"  Windows: variable refresh={WindowsGraphics.VariableRefresh}, Auto HDR={WindowsGraphics.AutoHdr}, windowed optimizations={WindowsGraphics.WindowedOptimizations}; font smoothing type {OledText.SmoothingType}");
+            foreach (var st in OledText.LiveStatus())
+                sb.AppendLine($"  DirectWrite {st.Name} ({Math.Round(st.Scale * 100)}%): {st.Params?.Summary ?? "unavailable"}");
         }
         catch (Exception ex) { sb.AppendLine("  picture info error: " + ex); }
     }

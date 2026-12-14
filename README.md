@@ -69,8 +69,8 @@ the matching spot.
 <td width="50%"><img src="docs/games-hdr.png" alt="Games and HDR"></td>
 </tr>
 <tr>
-<td><b>HDR tuning:</b> corrects the gamma of normal content, measures the screen's real brightness limits, and has sliders for contrast, shadows, highlights, color and more.</td>
-<td><b>Games &amp; HDR:</b> the desktop stays in SDR and HDR turns on when a game starts. Games are added by themselves, and each can have its own display profile.</td>
+<td><b>HDR tuning:</b> corrects the gamma of normal content (Gamma 2.2, 2.4 or BT.1886), fixes raised black floors, measures brightness limits (2%/10% window + near-black check), shows a live EOTF curve, supports presets, A/B compare, SDR wide-gamut sRGB clamping, and auto-pauses for games and fullscreen HDR video.</td>
+<td><b>Games &amp; HDR:</b> the desktop stays in SDR and HDR turns on when a game starts. Games are added automatically or imported from Steam/Epic, and each can have its own display profile and HDR preset.</td>
 </tr>
 </table>
 
@@ -98,7 +98,7 @@ has its own implementation.
 <td width="50%"><img src="docs/monitor-controls.png" alt="Monitor controls"></td>
 </tr>
 <tr>
-<td><b>OLED care:</b> blacks out the screens you pick when you're idle, but not during games or videos. Also a blank screensaver, taskbar hiding, and a fix for colored edges on text on older OLED panels.</td>
+<td><b>OLED care:</b> blacks out (or dims) the screens you pick when you're idle, but not during games or videos. Also a blank screensaver, taskbar and desktop-icon hiding, and a Live OLED Text Tuner (QD-OLED / WOLED / BGR presets, gamma &amp; contrast, Firefox helper, live DirectWrite readback).</td>
 <td><b>Monitor controls:</b> sent over the video cable (DDC/CI). Most monitors support it, TVs and laptop screens usually don't.</td>
 </tr>
 </table>
@@ -127,6 +127,9 @@ ScreenShift.exe --apply "LG OLED only"
 | `--hdr on\|off\|toggle` | HDR on every HDR screen |
 | `--game-hdr on\|off\|toggle` | HDR only while games run |
 | `--hdr-tuning on\|off\|toggle` | HDR tuning on every HDR screen |
+| `--hdr-preset "<name>"` | Apply a built-in or saved HDR look preset |
+| `--hdr-gamma on\|off\|toggle` | Pause or resume the HDR desktop gamma curve (handy for HDR movies) |
+| `--sdr-white <80-480>` | Windows SDR content brightness (in nits) on active HDR screens |
 | `--oled-text on\|off\|toggle` | The OLED text fix |
 | `--brightness <0-100> ["<screen>"]` | Monitor brightness, for all screens or one |
 | `--taskbar on\|off\|toggle` | Taskbar auto-hide |
@@ -146,7 +149,7 @@ ScreenShift.exe --apply "LG OLED only"
 - **Removing it:** turn off HDR tuning and the OLED text fix and use **Undo all** on the G-SYNC page first, so Windows goes back to
   your own settings. Then delete the folder.
 - **Apps running as administrator:** Windows blocks cursor alignment while one has focus.
-- **HDR tuning** applies to everything on the screen. The desktop fix pauses only for games in the Games & HDR list.
+- **HDR tuning** applies to everything on the screen. The desktop gamma fix pauses automatically for games in the Games & HDR list and fullscreen video players.
 - **A game that opens in SDR** the first time may need one restart to notice HDR.
 - **Driver color output** can be set on NVIDIA and AMD. On Intel the page only shows it.
 - **Privacy:** the only network access is the update check, once a day, which you can turn off.

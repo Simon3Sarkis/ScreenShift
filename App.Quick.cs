@@ -19,7 +19,7 @@ public partial class App
             new("Cursor alignment", Osd.Mouse, () => Settings.CursorBridge, SetBridge, Settings.BridgeToggleHotkey?.ToString(), "Cursor align"),
             new("Black out when idle", Osd.Moon, () => Settings.IdleBlackout, SetIdleBlackout, Settings.IdleBlackoutToggleHotkey?.ToString(), "Idle black-out"),
             new("Blank screensaver", Osd.Screensaver, () => Screensaver.IsBlankOn, SetScreensaver, Short: "Screensaver"),
-            new("HDR tuning", "\uE9E9", () => HdrTuningOn, SetHdrTuning),
+            new("HDR tuning", "\uE9E9", () => HdrTuningOn, SetHdrTuning, Settings.HdrTuningHotkey?.ToString()),
             new("OLED text fix", "\uE8D2", () => Settings.OledText.Enabled, SetOledText, Short: "OLED text"),
             new("Hide taskbar", Osd.Taskbar, () => SafeGet(() => Taskbar.AutoHide), SetTaskbarAutoHide, Settings.TaskbarToggleHotkey?.ToString()),
         };

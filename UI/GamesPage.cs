@@ -43,7 +43,7 @@ public sealed class GamesPage : StackPanel
 
         var header = new Grid { Margin = new Thickness(2, 22, 0, 8) };
         header.Children.Add(new TextBlock { Text = "Your games", Style = (Style)FindResource("SectionHeader"), Margin = new Thickness(0) });
-        var add = Cards.Row(Cards.Button("Add a running app", ShowRunningMenu), Cards.Button("Add game…", BrowseForGame));
+        var add = Cards.Row(Cards.Button("Import Steam / Epic…", ImportInstalled), Cards.Button("Add a running app", ShowRunningMenu), Cards.Button("Add game…", BrowseForGame));
         add.HorizontalAlignment = HorizontalAlignment.Right;
         header.Children.Add(add);
         Children.Add(header);
@@ -131,12 +131,17 @@ public sealed class GamesPage : StackPanel
         var below = new StackPanel();
         below.Children.Add(Cards.Desc(g.Path ?? g.Exe));
 
-        var profiles = new List<(string, string?)> { ("Keep the current layout", null) };
-        profiles.AddRange(S.Profiles.Select(p => ($"Switch to {p.Name}", (string?)p.Id)));
-        var profile = Cards.Combo(profiles, g.ProfileId, id => { g.ProfileId = id; App.Current2.SaveSettings(); }, 240);
-        profile.ToolTip = "Switches back when the game closes";
+        var profiles = new List<(string, string?)> { ("Keep layout", null) };
+        profiles.AddRange(S.Profiles.Select(p => ($"Layout: {p.Name}", (string?)p.Id)));
+        var profile = Cards.Combo(profiles, g.ProfileId, id => { g.ProfileId = id; App.Current2.SaveSettings(); }, 180);
+        profile.ToolTip = "Display layout while this game runs (switches back afterwards)";
 
-        var hdrToggle = new CheckBox { Content = "HDR", IsChecked = g.Hdr, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 8, 0) };
+        var presets = new List<(string, string?)> { ("Default HDR look", null) };
+        presets.AddRange(Core.HdrTuning.HdrPresets.BuiltIn.Concat(S.HdrPresets).Select(p => (p.Name, (string?)p.Name)));
+        var preset = Cards.Combo(presets, g.HdrPreset, name => { g.HdrPreset = name; App.Current2.SaveSettings(); }, 180);
+        preset.ToolTip = "HDR tuning preset while this game runs (reverts when it closes)";
+
+        var hdrToggle = new CheckBox { Content = "HDR", IsChecked = g.Hdr, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 8, 0) };
         hdrToggle.Click += (_, _) => { g.Hdr = hdrToggle.IsChecked == true; App.Current2.SaveSettings(); };
 
         var on = Cards.Toggle(g.Enabled, v => { g.Enabled = v; App.Current2.SaveSettings(); });
@@ -161,7 +166,7 @@ public sealed class GamesPage : StackPanel
             menu.IsOpen = true;
         };
 
-        var card = Cards.Card(Osd.Game, "", null, Cards.Row(profile, hdrToggle, on, more), below);
+        var card = Cards.Card(Osd.Game, "", null, Cards.Row(profile, preset, hdrToggle, on, more), below);
         // Replace the plain title with the one carrying the badge.
         var text = (StackPanel)((Grid)card.Child).Children[1];
         text.Children.RemoveAt(0);
@@ -188,6 +193,61 @@ public sealed class GamesPage : StackPanel
         w.Content = panel;
         box.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
         if (w.ShowDialog() == true && box.Text.Trim().Length > 0) { g.Name = box.Text.Trim(); App.Current2.SaveSettings(); BuildList(); }
+    }
+
+    async void ImportInstalled()
+    {
+        var found = await Task.Run(GameDiscovery.Scan);
+        var fresh = found.Where(g => !S.Games.Any(x => x.Exe.Equals(g.Exe, StringComparison.OrdinalIgnoreCase) && (x.Path == null || x.Path.Equals(g.Path, StringComparison.OrdinalIgnoreCase)))).ToList();
+        if (fresh.Count == 0)
+        {
+            Osd.Show(found.Count == 0 ? "No Steam or Epic games found" : "Every installed Steam/Epic game is already in your list", Osd.Check, seconds: 3);
+            return;
+        }
+        var w = new Window
+        {
+            Title = "Import installed games", Width = 520, Height = 460, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = _host, ShowInTaskbar = false,
+            FontFamily = _host.FontFamily, FontSize = 14,
+        };
+        w.SetResourceReference(Control.BackgroundProperty, "SolidBackgroundFillColorBaseBrush");
+        var list = new StackPanel();
+        var boxes = new List<(CheckBox Box, DiscoveredGame Game)>();
+        foreach (var g in fresh)
+        {
+            var cb = new CheckBox { Content = $"{g.Name}  ({g.Source} · {g.Exe})", IsChecked = true, Margin = new Thickness(0, 4, 0, 4) };
+            boxes.Add((cb, g));
+            list.Children.Add(cb);
+        }
+        var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Height = 320, Margin = new Thickness(0, 10, 0, 12) };
+        var selectAll = Cards.Button("Toggle all", () => { bool anyOff = boxes.Any(b => b.Box.IsChecked != true); foreach (var (b, _) in boxes) b.IsChecked = anyOff; });
+        var importBtn = Cards.Button("Import selected", () => w.DialogResult = true, accent: true);
+        var cancelBtn = Cards.Button("Cancel", () => w.DialogResult = false);
+        var footer = new Grid();
+        selectAll.HorizontalAlignment = HorizontalAlignment.Left;
+        var right = Cards.Row(cancelBtn, importBtn); right.HorizontalAlignment = HorizontalAlignment.Right;
+        footer.Children.Add(selectAll); footer.Children.Add(right);
+
+        var root = new StackPanel { Margin = new Thickness(20) };
+        root.Children.Add(Cards.Desc($"Found {fresh.Count} installed Steam/Epic games. Adding them now lets HDR turn on before their very first frame.", 0));
+        root.Children.Add(scroll);
+        root.Children.Add(footer);
+        w.Content = root;
+        if (w.ShowDialog() != true) return;
+        int added = 0;
+        foreach (var (b, g) in boxes)
+        {
+            if (b.IsChecked != true) continue;
+            S.GameIgnore.RemoveAll(x => x.Equals(g.Exe, StringComparison.OrdinalIgnoreCase));
+            S.Games.Add(new GameRule { Exe = g.Exe, Path = g.Path, Name = g.Name });
+            added++;
+        }
+        if (added > 0)
+        {
+            App.Current2.SaveSettings();
+            BuildList();
+            Osd.Show($"Imported {added} game(s)", Osd.Check);
+        }
     }
 
     void BrowseForGame()

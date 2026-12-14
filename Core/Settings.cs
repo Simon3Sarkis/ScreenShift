@@ -80,6 +80,12 @@ public sealed class Profile
     public bool? TaskbarAutoHide { get; set; }
     /// <summary>Apply this profile by itself when exactly its screens become connected (dock, TV switched on).</summary>
     public bool AutoApplyWhenConnected { get; set; }
+    /// <summary>Optional HDR look preset to apply with this profile. Null = leave HDR tuning alone.</summary>
+    public string? HdrPreset { get; set; }
+    /// <summary>Optional Windows SDR content brightness (80-480 nits) to set with this profile. Null = leave alone.</summary>
+    public int? SdrWhiteNits { get; set; }
+    /// <summary>Optional DDC/CI monitor input switches (device path -> VCP 0x60 input code).</summary>
+    public Dictionary<string, int> MonitorInputs { get; set; } = [];
 }
 
 /// <summary>Color output of one screen, set through the graphics driver.</summary>
@@ -107,6 +113,8 @@ public sealed class GameRule
     public bool Hdr { get; set; } = true;
     /// <summary>Profile to switch to while it runs (switches back afterwards). Null = keep the layout.</summary>
     public string? ProfileId { get; set; }
+    /// <summary>Optional HDR look preset name to apply while this game runs (reverts when it closes). Null = keep desktop look.</summary>
+    public string? HdrPreset { get; set; }
     public bool Enabled { get; set; } = true;
     /// <summary>Added automatically the first time it ran fullscreen.</summary>
     public bool Learned { get; set; }
@@ -155,9 +163,13 @@ public sealed class AppSettings
     public Hotkey? IdleBlackoutToggleHotkey { get; set; }
     public Hotkey? TaskbarToggleHotkey { get; set; }
     public bool BlackoutSleepsScreens { get; set; }   // turn screens off (display sleep) instead of covering them with black
+    /// <summary>Dim screens before full idle black-out kicks in (at half the timeout, restores instantly on input).</summary>
+    public bool IdleDim { get; set; }
+    public int IdleDimPercent { get; set; } = 20;
 
     // HDR and games
     public Hotkey? HdrHotkey { get; set; }
+    public Hotkey? HdrTuningHotkey { get; set; }
     /// <summary>Master switch: turn HDR on (and switch profiles) while a game from the list runs.</summary>
     public bool GameHdr { get; set; }
     /// <summary>Add a game to the list by itself the first time it runs fullscreen.</summary>
@@ -174,6 +186,7 @@ public sealed class AppSettings
 
     // Picture: HDR tuning, variable refresh, text
     public List<HdrTuning.HdrTune> HdrTunes { get; set; } = [];
+    public List<HdrTuning.HdrLookPreset> HdrPresets { get; set; } = [];
     public List<VrrScreen> VrrScreens { get; set; } = [];
     public OledTextSettings OledText { get; set; } = new();
     /// <summary>NVIDIA driver values as they were before ScreenShift first changed them (null = not set).</summary>
@@ -231,8 +244,8 @@ public static class SettingsStore
                 if (s != null)
                 {
                     s.Profiles ??= []; s.BlackoutMonitors ??= []; s.Games ??= []; s.GameIgnore ??= []; s.GameHdrScreens ??= [];
-                    s.HdrTunes ??= []; s.VrrScreens ??= []; s.OledText ??= new(); s.NvTweaksBefore ??= [];
-                    foreach (var p0 in s.Profiles) p0.Colors ??= [];
+                    s.HdrTunes ??= []; s.HdrPresets ??= []; s.VrrScreens ??= []; s.OledText ??= new(); s.NvTweaksBefore ??= [];
+                    foreach (var p0 in s.Profiles) { p0.Colors ??= []; p0.MonitorInputs ??= []; }
                     return s;
                 }
             }

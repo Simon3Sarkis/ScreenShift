@@ -69,9 +69,9 @@ public static unsafe class Engine
     }
 
     /// <summary>Applies OLED black-out settings (thread-safe).</summary>
-    public static void ConfigureBlackout(bool idleEnabled, int minutes, IEnumerable<string> monitors, bool skipWhenBusy, bool sleepMode)
+    public static void ConfigureBlackout(bool idleEnabled, int minutes, IEnumerable<string> monitors, bool skipWhenBusy, bool sleepMode, bool idleDim = false, int idleDimPercent = 20)
     {
-        Blackout.Configure(idleEnabled, minutes, monitors, skipWhenBusy, sleepMode);
+        Blackout.Configure(idleEnabled, minutes, monitors, skipWhenBusy, sleepMode, idleDim, idleDimPercent);
         if (_hwnd != 0) PostMessageW(_hwnd, MsgBlackoutConfig, 0, 0);
     }
 

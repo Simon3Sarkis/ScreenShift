@@ -10,7 +10,7 @@ namespace ScreenShift;
 
 public partial class App : Application
 {
-    public const int HkCycle = 1, HkBridge = 2, HkEmergency = 3, HkBlackout = 4, HkIdleBlackout = 5, HkTaskbar = 6, HkHdr = 7, HkGameHdr = 8, HkProfileBase = 100;
+    public const int HkCycle = 1, HkBridge = 2, HkEmergency = 3, HkBlackout = 4, HkIdleBlackout = 5, HkTaskbar = 6, HkHdr = 7, HkGameHdr = 8, HkHdrTuning = 9, HkProfileBase = 100;
 
     public static AppSettings Settings { get; private set; } = new();
     public static App Current2 => (App)Current;
@@ -29,7 +29,8 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         if (e.Args.Contains(Core.Vrr.NvTweaks.ElevatedArg)) { Shutdown(Core.Vrr.NvTweaks.RunElevated(e.Args)); return; }   // admin step, started by ourselves
-        if (e.Args.Contains("--selftest")) { SelfTest.Run(); Shutdown(); return; }
+        int stIdx = Array.IndexOf(e.Args, "--selftest");
+        if (stIdx >= 0) { SelfTest.Run(stIdx + 1 < e.Args.Length && !e.Args[stIdx + 1].StartsWith("--") ? e.Args[stIdx + 1] : null); Shutdown(); return; }
         if (e.Args.Length >= 3 && e.Args[0] == "--make-solo-profile") { MakeSoloProfile(uint.Parse(e.Args[1]), e.Args[2]); Shutdown(); return; }
         if (e.Args.Contains("--update-dryrun")) { _ = UpdateDryRun(); return; }
         if (e.Args.Length >= 3 && e.Args[0] == "--apply-update" && int.TryParse(e.Args[2], out int oldPid))
@@ -205,6 +206,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        Blackout.RestoreDim();
         Engine.Stop();
         Ddc.Close();
         if (_settingsLoaded) SettingsStore.Save(Settings);   // never write defaults over real profiles (e.g. after --selftest)
@@ -363,6 +365,7 @@ public partial class App : Application
         if (Settings.IdleBlackoutToggleHotkey != null) list.Add((HkIdleBlackout, Settings.IdleBlackoutToggleHotkey));
         if (Settings.TaskbarToggleHotkey != null) list.Add((HkTaskbar, Settings.TaskbarToggleHotkey));
         if (Settings.HdrHotkey != null) list.Add((HkHdr, Settings.HdrHotkey));
+        if (Settings.HdrTuningHotkey != null) list.Add((HkHdrTuning, Settings.HdrTuningHotkey));
         if (Settings.GameHdrHotkey != null) list.Add((HkGameHdr, Settings.GameHdrHotkey));
         for (int i = 0; i < Settings.Profiles.Count; i++)
             if (Settings.Profiles[i].Hotkey is { } hk) list.Add((HkProfileBase + i, hk));
@@ -407,6 +410,7 @@ public partial class App : Application
             case HkIdleBlackout: SetIdleBlackout(!Settings.IdleBlackout); break;
             case HkTaskbar: SetTaskbarAutoHide(!Taskbar.AutoHide); break;
             case HkHdr: SetHdrNow(!Hdr.AnyOn); break;
+            case HkHdrTuning: SetHdrTuning(!HdrTuningOn); break;
             case HkGameHdr: SetGameHdr(!Settings.GameHdr); break;
             default:
                 int i = id - HkProfileBase;
@@ -441,7 +445,7 @@ public partial class App : Application
     public event Action? OledChanged;
 
     public void ApplyBlackoutSettings() =>
-        Engine.ConfigureBlackout(Settings.IdleBlackout, Settings.IdleBlackoutMinutes, Settings.BlackoutMonitors, Settings.BlackoutSkipWhenBusy, Settings.BlackoutSleepsScreens);
+        Engine.ConfigureBlackout(Settings.IdleBlackout, Settings.IdleBlackoutMinutes, Settings.BlackoutMonitors, Settings.BlackoutSkipWhenBusy, Settings.BlackoutSleepsScreens, Settings.IdleDim, Settings.IdleDimPercent);
 
     public void SetIdleBlackout(bool on)
     {
@@ -531,6 +535,34 @@ public partial class App : Application
         if (p.TaskbarAutoHide is bool hide)
         {
             try { if (Taskbar.AutoHide != hide) Taskbar.AutoHide = hide; } catch (Exception ex) { Log.Write("Profile taskbar: " + ex.Message); }
+        }
+        if (p.MonitorInputs is { Count: > 0 })
+        {
+            var mons = Ddc.Cached.Count > 0 ? Ddc.Cached : Ddc.Scan();
+            foreach (var (devPath, code) in p.MonitorInputs)
+                if (mons.FirstOrDefault(m => m.DevicePath.Equals(devPath, StringComparison.OrdinalIgnoreCase)) is { } dm)
+                    if (!Ddc.SetInput(dm, code)) notes.Add($"couldn't switch input on {dm.Name}");
+        }
+        if (p.SdrWhiteNits is int sw and >= 80 and <= 480)
+        {
+            foreach (var t in Core.HdrTuning.HdrTuner.Targets().Where(x => x.On))
+                Core.HdrTuning.HdrTuner.SetSdrWhite(t, sw);
+        }
+        if (!string.IsNullOrWhiteSpace(p.HdrPreset))
+        {
+            var preset = Settings.HdrPresets.FirstOrDefault(x => x.Name.Equals(p.HdrPreset, StringComparison.OrdinalIgnoreCase))
+                      ?? Core.HdrTuning.HdrPresets.BuiltIn.FirstOrDefault(x => x.Name.Equals(p.HdrPreset, StringComparison.OrdinalIgnoreCase));
+            if (preset != null)
+            {
+                foreach (var t in Core.HdrTuning.HdrTuner.Targets().Where(x => x.Supported && x.DevicePath.Length > 0))
+                {
+                    var s = Settings.HdrTunes.FirstOrDefault(x => x.DevicePath.Equals(t.DevicePath, StringComparison.OrdinalIgnoreCase));
+                    if (s == null) Settings.HdrTunes.Add(s = new Core.HdrTuning.HdrTune { DevicePath = t.DevicePath, Name = t.Name });
+                    s.ApplyLook(preset);
+                    s.Enabled = true;
+                    if (t.On) Core.HdrTuning.HdrTuner.Apply(t, s);
+                }
+            }
         }
         return notes.Count == 0 ? r : r with { Message = r.Message + " (" + string.Join("; ", notes) + ")" };
     }

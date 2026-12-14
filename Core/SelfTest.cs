@@ -5,7 +5,7 @@ namespace ScreenShift.Core;
 /// <summary>Run "ScreenShift.exe --selftest": checks cursor mapping maths and reads the live display config. Writes selftest.txt.</summary>
 public static class SelfTest
 {
-    public static void Run()
+    public static void Run(string? outPath = null)
     {
         var sb = new StringBuilder();
         int fails = 0;
@@ -99,7 +99,8 @@ public static class SelfTest
         int q = Native.Win32.SHQueryUserNotificationState(out int qs) == 0 ? qs : -1;
         sb.AppendLine($"Sound peak now: {AudioMeter.Peak():0.0000}, fullscreen state (QUNS): {q}, taskbar auto-hide: {Taskbar.AutoHide}");
         sb.AppendLine(fails == 0 ? "ALL PASSED" : $"{fails} FAILED");
-        Directory.CreateDirectory(SettingsStore.Dir);
-        File.WriteAllText(Path.Combine(SettingsStore.Dir, "selftest.txt"), sb.ToString());
+        var target = string.IsNullOrWhiteSpace(outPath) ? Path.Combine(SettingsStore.Dir, "selftest.txt") : outPath;
+        if (Path.GetDirectoryName(target) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
+        File.WriteAllText(target, sb.ToString());
     }
 }

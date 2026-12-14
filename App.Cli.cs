@@ -14,7 +14,7 @@ public partial class App
 {
     const nuint CopyDataTag = 0x53534346;   // "SSCF"
 
-    static readonly string[] Commands = ["--apply", "--cycle", "--hdr", "--game-hdr", "--blackout", "--screens-off", "--emergency", "--brightness", "--taskbar", "--screensaver", "--hdr-tuning", "--oled-text"];
+    static readonly string[] Commands = ["--apply", "--cycle", "--hdr", "--game-hdr", "--blackout", "--screens-off", "--emergency", "--brightness", "--taskbar", "--screensaver", "--hdr-tuning", "--hdr-preset", "--hdr-gamma", "--sdr-white", "--oled-text"];
 
     public static string? CommandOf(string[] args)
     {
@@ -58,6 +58,15 @@ public partial class App
             case "--taskbar": SetTaskbarAutoHide(OnOff(Taskbar.AutoHide) == true); break;
             case "--screensaver": SetScreensaver(OnOff(Screensaver.IsBlankOn) == true); break;
             case "--hdr-tuning": SetHdrTuning(OnOff(HdrTuningOn) == true); break;
+            case "--hdr-preset": ApplyHdrPreset(arg); break;
+            case "--hdr-gamma": SetHdrGammaPaused(OnOff(!Core.HdrTuning.HdrTuner.PauseSdrCurve) != true); break;
+            case "--sdr-white":
+                if (!int.TryParse(arg, out int nits)) { Osd.Show("SDR white needs nits (80-480), e.g. --sdr-white 200", Osd.Error); return; }
+                int clamped = Math.Clamp(nits, 80, 480);
+                Task.Run(() => { foreach (var t in Core.HdrTuning.HdrTuner.Targets().Where(x => x.On)) Core.HdrTuning.HdrTuner.SetSdrWhite(t, clamped); });
+                ApplyPictureSoon();
+                Osd.Show($"SDR brightness {clamped} nits", Osd.Brightness);
+                break;
             case "--oled-text": SetOledText(OnOff(Settings.OledText.Enabled) == true); break;
             case "--blackout": Engine.ToggleBlackout(); break;
             case "--screens-off": ScreenPower.SleepDisplays(); break;

@@ -11,10 +11,11 @@ public sealed record HdrTarget(LUID Adapter, uint SourceId, uint TargetId, strin
 /// <summary>
 /// Installs HDR tuning as a Windows HDR colour profile for one screen, so the graphics card applies it to everything: desktop, video and games.
 /// Nothing is injected into games. The profile that was active before is remembered, built on and put back when tuning is turned off.
+/// Also supports SDR-mode wide-gamut sRGB clamping via an SDR MHC2 profile.
 /// </summary>
 public static unsafe class HdrTuner
 {
-    const int CurrentUser = 1, CptIcc = 0, HdrSubtype = 8 /*CPST_EXTENDED_DISPLAY_COLOR_MODE*/;
+    const int CurrentUser = 1, CptIcc = 0, SdrSubtype = 7 /*CPST_STANDARD_DISPLAY_COLOR_MODE*/, HdrSubtype = 8 /*CPST_EXTENDED_DISPLAY_COLOR_MODE*/;
     const uint GetSdrWhite = 11, SetSdrWhiteType = 0xFFFFFFEE;
 
     [DllImport("mscms.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool InstallColorProfileW(string? machine, string file);
@@ -32,10 +33,17 @@ public static unsafe class HdrTuner
     [StructLayout(LayoutKind.Sequential)] struct WhiteLevelSet { public DISPLAYCONFIG_DEVICE_INFO_HEADER header; public uint level; public byte final; }
 
     static readonly object Gate = new();
-    static readonly Dictionary<string, string> Applied = new(StringComparer.OrdinalIgnoreCase);   // device path -> what its installed profile was built from
+    static readonly Dictionary<string, string> Applied = new(StringComparer.OrdinalIgnoreCase);     // device path -> installed HDR profile key
+    static readonly Dictionary<string, string> AppliedSdr = new(StringComparer.OrdinalIgnoreCase);  // device path -> installed SDR clamp key
 
     /// <summary>True while a game from the list runs (the SDR curve is then left out unless it's wanted in games too).</summary>
     public static bool GameRunning { get; set; }
+    /// <summary>True while a fullscreen video player runs (pauses the SDR desktop gamma curve so HDR videos aren't darkened).</summary>
+    public static bool VideoRunning { get; set; }
+    /// <summary>Manual quick pause for the desktop SDR gamma curve (e.g. from the tray before watching an HDR movie).</summary>
+    public static bool PauseSdrCurve { get; set; }
+    /// <summary>Optional per-game HDR look preset active while a listed game runs (null = use the screen's normal tuning).</summary>
+    public static HdrLookPreset? ActiveGamePreset { get; set; }
 
     public static List<HdrTarget> Targets()
     {
@@ -82,10 +90,10 @@ public static unsafe class HdrTuner
         return GetColorDirectoryW(null, buf, ref bytes) ? new string(buf) : Path.Combine(Environment.SystemDirectory, @"spool\drivers\color");
     }
 
-    /// <summary>File name of the HDR profile Windows uses for this screen now.</summary>
-    public static string? ActiveProfile(HdrTarget t)
+    /// <summary>File name of the HDR (or SDR when <paramref name="hdr"/> is false) profile Windows uses for this screen now.</summary>
+    public static string? ActiveProfile(HdrTarget t, bool hdr = true)
     {
-        if (ColorProfileGetDisplayDefault(CurrentUser, t.Adapter, t.SourceId, CptIcc, HdrSubtype, out var p) != 0 || p == 0) return null;
+        if (ColorProfileGetDisplayDefault(CurrentUser, t.Adapter, t.SourceId, CptIcc, hdr ? HdrSubtype : SdrSubtype, out var p) != 0 || p == 0) return null;
         var s = Marshal.PtrToStringUni(p);
         LocalFree(p);
         return string.IsNullOrEmpty(s) ? null : Path.GetFileName(s);
@@ -118,12 +126,14 @@ public static unsafe class HdrTuner
     }
 
     public static bool IsOurs(string? name) => name?.StartsWith("ScreenShift HDR ", StringComparison.OrdinalIgnoreCase) == true;
+    public static bool IsOurSdr(string? name) => name?.StartsWith("ScreenShift SDR ", StringComparison.OrdinalIgnoreCase) == true;
 
-    static string FileName(HdrTarget t, string? current)
+    static string FileName(HdrTarget t, string? current, bool hdr = true)
     {
         var clean = new string(t.Name.Where(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '+').ToArray()).Trim();
         var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(t.DevicePath.ToLowerInvariant())))[..6];
-        var name = $"ScreenShift HDR {clean} {id} ";
+        var prefix = hdr ? "ScreenShift HDR " : "ScreenShift SDR ";
+        var name = $"{prefix}{clean} {id} ";
         // Two names in turn: Windows only reloads a profile when its name changes.
         return name + (current?.EndsWith(" A.icc", StringComparison.OrdinalIgnoreCase) == true ? "B.icc" : "A.icc");
     }
@@ -147,11 +157,26 @@ public static unsafe class HdrTuner
             MinNits = limits.Min, PeakNits = limits.Peak, FullFrameNits = limits.Full,
             ColorTags = basis is { ColorTags.Count: >= 4 } ? basis.ColorTags : HdrIcc.TagsFromPrimaries(primaries ?? [0.680, 0.320, 0.265, 0.690, 0.150, 0.060, 0.3127, 0.3290]),
             Matrix = basis != null ? HdrCurve.Multiply(basis.Matrix, HdrCurve.Matrix(s)) : HdrCurve.Matrix(s),
+            MatrixOffset = basis != null ? [.. basis.MatrixOffset] : [0, 0, 0],
         };
-        var lut = HdrCurve.Lut(s, sdrWhite, limits.Peak, sdrCurve);
+        var lut = HdrCurve.Lut(s, sdrWhite, limits.Peak, sdrCurve, minNits: limits.Min);
         p.Luts = basis?.Luts == null ? [lut, lut, lut] : [.. Enumerable.Range(0, 3).Select(c => lut.Select(v => basis.Map(c, v)).ToArray())];
         return p;
     }
+
+    /// <summary>Builds an SDR MHC2 profile that clamps a wide-gamut panel's native primaries to sRGB.</summary>
+    public static HdrProfileData BuildSdrClamp(double[] primaries) => new()
+    {
+        MinNits = 0, PeakNits = 100, FullFrameNits = 100,
+        ColorTags = HdrIcc.TagsFromPrimaries(primaries),
+        Matrix = HdrIcc.SrgbClampMatrix(primaries),
+    };
+
+    /// <summary>Whether the SDR desktop gamma curve should currently be active for <paramref name="s"/>.</summary>
+    public static bool ShouldApplySdrCurve(HdrTune s) =>
+        !PauseSdrCurve
+        && (!GameRunning || s.GammaInGames)
+        && (!VideoRunning || !s.PauseInVideo);
 
     /// <summary>Installs the tuning on a screen. Returns null on success, else what went wrong. Does nothing if it's already in place.</summary>
     public static string? Apply(HdrTarget t, HdrTune s)
@@ -164,14 +189,16 @@ public static unsafe class HdrTuner
                 if (!IsOurs(active)) s.BaseProfile = active;      // first time, or the user picked another profile since: build on that one
                 double white = SdrWhite(t);
                 if (white <= 0) white = 200;
-                bool sdrCurve = !GameRunning || s.GammaInGames;
 
-                var key = $"{s.Gamma},{sdrCurve},{s.Brightness},{s.Contrast},{s.Shadows},{s.Highlights},{s.Saturation},{s.Temperature},{s.Tint},{s.RollOff},{s.PeakNits},{s.FullFrameNits},{s.MinNits},{white:0},{s.BaseProfile}";
+                var effective = ActiveGamePreset != null ? s.WithPreset(ActiveGamePreset) : s;
+                bool sdrCurve = ShouldApplySdrCurve(effective);
+
+                var key = $"{effective.Gamma},{sdrCurve},{effective.BlackFloor},{effective.Brightness},{effective.Contrast},{effective.Shadows},{effective.Highlights},{effective.Saturation},{effective.Temperature},{effective.Tint},{effective.RedGain},{effective.GreenGain},{effective.BlueGain},{effective.RollOff},{effective.SoftClipPeak},{s.PeakNits},{s.FullFrameNits},{s.MinNits},{white:0},{s.BaseProfile}";
                 if (IsOurs(active) && active == s.InstalledProfile && Applied.TryGetValue(t.DevicePath, out var have) && have == key) return null;
 
                 var basis = LoadProfile(s.BaseProfile);
-                var data = Build(s, basis, Limits(s, basis, t), white, sdrCurve, Edid.Primaries(Edid.Read(t.DevicePath)));
-                var err = Install(t, s, data, active);
+                var data = Build(effective, basis, Limits(s, basis, t), white, sdrCurve, Edid.Primaries(Edid.Read(t.DevicePath)));
+                var err = Install(t, s, data, active, hdr: true);
                 if (err == null) { Applied[t.DevicePath] = key; Log.Write($"HDR tuning on {t.Name}: {key}"); }
                 return err;
             }
@@ -179,8 +206,8 @@ public static unsafe class HdrTuner
         }
     }
 
-    /// <summary>For measuring: a profile that changes nothing, so the test pictures show what the screen itself does.</summary>
-    public static string? ApplyNeutral(HdrTarget t, HdrTune s)
+    /// <summary>For measuring or live before/after comparison: installs a profile that changes nothing.</summary>
+    public static string? ApplyNeutral(HdrTarget t, HdrTune s, bool forMeasuring = true)
     {
         lock (Gate)
         {
@@ -189,43 +216,92 @@ public static unsafe class HdrTuner
                 var active = ActiveProfile(t);
                 if (!IsOurs(active)) s.BaseProfile = active;
                 var basis = LoadProfile(s.BaseProfile);
+                var limits = forMeasuring ? (0.0, 10000.0, 10000.0) : Limits(s, basis, t);
                 var data = new HdrProfileData
                 {
-                    PeakNits = 10000, FullFrameNits = 10000,
+                    MinNits = limits.Item1, PeakNits = limits.Item2, FullFrameNits = limits.Item3,
                     ColorTags = basis is { ColorTags.Count: >= 4 } ? basis.ColorTags : HdrIcc.TagsFromPrimaries(Edid.Primaries(Edid.Read(t.DevicePath)) ?? [0.680, 0.320, 0.265, 0.690, 0.150, 0.060, 0.3127, 0.3290]),
+                    Matrix = forMeasuring || basis == null ? [1, 0, 0, 0, 1, 0, 0, 0, 1] : [.. basis.Matrix],
+                    MatrixOffset = forMeasuring || basis == null ? [0, 0, 0] : [.. basis.MatrixOffset],
+                    Luts = forMeasuring ? null : basis?.Luts,
                 };
                 Applied.Remove(t.DevicePath);
-                return Install(t, s, data, active);
+                return Install(t, s, data, active, hdr: true);
             }
-            catch (Exception ex) { Log.Write("HDR measuring profile failed: " + ex); return ex.Message; }
+            catch (Exception ex) { Log.Write("HDR neutral profile failed: " + ex); return ex.Message; }
         }
     }
 
-    static string? Install(HdrTarget t, HdrTune s, HdrProfileData data, string? active)
+    /// <summary>Installs an SDR MHC2 sRGB clamp profile on a wide-gamut screen.</summary>
+    public static string? ApplySdrClamp(HdrTarget t, HdrTune s)
     {
-        var old = IsOurs(active) ? active : s.InstalledProfile;
-        var name = FileName(t, old);
+        lock (Gate)
+        {
+            try
+            {
+                var primaries = Edid.Primaries(Edid.Read(t.DevicePath));
+                if (primaries == null) return "Could not read this screen's colour primaries from EDID.";
+                var active = ActiveProfile(t, hdr: false);
+                if (!IsOurSdr(active)) s.SdrClampBaseProfile = active;
+
+                var key = string.Join(",", primaries.Select(v => v.ToString("0.0000"))) + "|" + s.SdrClampBaseProfile;
+                if (IsOurSdr(active) && active == s.SdrClampInstalledProfile && AppliedSdr.TryGetValue(t.DevicePath, out var have) && have == key) return null;
+
+                var data = BuildSdrClamp(primaries);
+                var err = Install(t, s, data, active, hdr: false);
+                if (err == null) { AppliedSdr[t.DevicePath] = key; Log.Write($"SDR sRGB clamp on {t.Name} (gamut {HdrIcc.GamutAreaRatio(primaries) * 100:0}% sRGB)"); }
+                return err;
+            }
+            catch (Exception ex) { Log.Write("SDR sRGB clamp failed: " + ex); return ex.Message; }
+        }
+    }
+
+    public static void RemoveSdrClamp(HdrTarget t, HdrTune s)
+    {
+        lock (Gate)
+        {
+            var active = ActiveProfile(t, hdr: false);
+            AppliedSdr.Remove(t.DevicePath);
+            if (!IsOurSdr(active) && s.SdrClampInstalledProfile == null) return;
+            if (IsOurSdr(active) && s.SdrClampBaseProfile is { } b)
+            {
+                int hr = ColorProfileSetDisplayDefaultAssociation(CurrentUser, b, CptIcc, SdrSubtype, t.Adapter, t.SourceId);
+                if (hr != 0) Log.Write($"Could not put SDR profile {b} back on {t.Name}: 0x{hr:X8}");
+            }
+            foreach (var n in new[] { active, s.SdrClampInstalledProfile }.Where(IsOurSdr).Distinct()) Discard(t, n!, hdr: false);
+            s.SdrClampInstalledProfile = null;
+            Log.Write($"SDR sRGB clamp off on {t.Name}, profile now {ActiveProfile(t, hdr: false) ?? "none"}");
+        }
+    }
+
+    static string? Install(HdrTarget t, HdrTune s, HdrProfileData data, string? active, bool hdr)
+    {
+        bool ours = hdr ? IsOurs(active) : IsOurSdr(active);
+        var prevInstalled = hdr ? s.InstalledProfile : s.SdrClampInstalledProfile;
+        var old = ours ? active : prevInstalled;
+        var name = FileName(t, old, hdr);
         var dir = Path.Combine(Path.GetTempPath(), "ScreenShift");
         Directory.CreateDirectory(dir);
         var tmp = Path.Combine(dir, name);
-        File.WriteAllBytes(tmp, HdrIcc.Write(data, $"ScreenShift HDR tuning - {t.Name}"));
+        File.WriteAllBytes(tmp, HdrIcc.Write(data, hdr ? $"ScreenShift HDR tuning - {t.Name}" : $"ScreenShift SDR sRGB clamp - {t.Name}"));
         try
         {
             if (File.Exists(Path.Combine(ColorDir(), name))) UninstallColorProfileW(null, name, true);   // a left-over with the same name
             if (!InstallColorProfileW(null, tmp)) return $"Windows didn't accept the colour profile (error {Marshal.GetLastWin32Error()}).";
-            int hr = ColorProfileAddDisplayAssociation(CurrentUser, name, t.Adapter, t.SourceId, true, true);
+            int hr = ColorProfileAddDisplayAssociation(CurrentUser, name, t.Adapter, t.SourceId, true, hdr);
             if (hr != 0) { UninstallColorProfileW(null, name, true); return $"Windows couldn't use the colour profile on this screen (0x{hr:X8})."; }
         }
         finally { try { File.Delete(tmp); } catch { } }
-        s.InstalledProfile = name;
-        if (old != null && old != name) Discard(t, old);
+        if (hdr) s.InstalledProfile = name;
+        else s.SdrClampInstalledProfile = name;
+        if (old != null && old != name) Discard(t, old, hdr);
         return null;
     }
 
-    static void Discard(HdrTarget t, string name)
+    static void Discard(HdrTarget t, string name, bool hdr = true)
     {
-        if (!IsOurs(name)) return;     // only ever our own files
-        ColorProfileRemoveDisplayAssociation(CurrentUser, name, t.Adapter, t.SourceId, true);
+        if (hdr ? !IsOurs(name) : !IsOurSdr(name)) return;     // only ever our own files
+        ColorProfileRemoveDisplayAssociation(CurrentUser, name, t.Adapter, t.SourceId, hdr);
         UninstallColorProfileW(null, name, true);
     }
 
@@ -242,24 +318,29 @@ public static unsafe class HdrTuner
                 int hr = ColorProfileSetDisplayDefaultAssociation(CurrentUser, b, CptIcc, HdrSubtype, t.Adapter, t.SourceId);
                 if (hr != 0) Log.Write($"Could not put colour profile {b} back on {t.Name}: 0x{hr:X8}");
             }
-            foreach (var n in new[] { active, s.InstalledProfile }.Where(IsOurs).Distinct()) Discard(t, n!);
+            foreach (var n in new[] { active, s.InstalledProfile }.Where(IsOurs).Distinct()) Discard(t, n!, hdr: true);
             s.InstalledProfile = null;
             Log.Write($"HDR tuning off on {t.Name}, profile now {ActiveProfile(t) ?? "none"}");
         }
     }
 
-    /// <summary>Brings every active screen in line with the saved tuning. Cheap when nothing changed. True when a profile was swapped.</summary>
+    /// <summary>Brings every active screen in line with the saved tuning (HDR + SDR clamp). Cheap when nothing changed. True when a profile was swapped.</summary>
     public static bool ApplyAll(IReadOnlyCollection<HdrTune> tunes)
     {
-        if (tunes.All(x => !x.Enabled && x.InstalledProfile == null)) return false;
+        if (tunes.All(x => !x.Enabled && x.InstalledProfile == null && !x.SdrClamp && x.SdrClampInstalledProfile == null)) return false;
         bool changed = false;
         foreach (var t in Targets())
         {
             if (tunes.FirstOrDefault(x => x.DevicePath.Equals(t.DevicePath, StringComparison.OrdinalIgnoreCase)) is not { } s) continue;
             var before = s.InstalledProfile;
+            var beforeSdr = s.SdrClampInstalledProfile;
             if (s.Enabled && t.On) Apply(t, s);
             else if (!s.Enabled && s.InstalledProfile != null) Remove(t, s);   // left over, e.g. the PC went off while measuring
-            changed |= before != s.InstalledProfile;
+
+            if (s.SdrClamp) ApplySdrClamp(t, s);
+            else if (s.SdrClampInstalledProfile != null) RemoveSdrClamp(t, s);
+
+            changed |= before != s.InstalledProfile || beforeSdr != s.SdrClampInstalledProfile;
         }
         return changed;
     }

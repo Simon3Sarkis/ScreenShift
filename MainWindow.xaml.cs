@@ -195,6 +195,9 @@ public partial class MainWindow : Window
         if (p.Colors.Any(c => !c.IsDefault)) extras.Add("color output saved");
         if (p.AudioDeviceName != null) extras.Add($"sound: {p.AudioDeviceName}");
         if (p.TaskbarAutoHide is bool th) extras.Add(th ? "taskbar hidden" : "taskbar shown");
+        if (!string.IsNullOrWhiteSpace(p.HdrPreset)) extras.Add($"HDR: {p.HdrPreset}");
+        if (p.SdrWhiteNits is int sw) extras.Add($"SDR white: {sw} nits");
+        if (p.MonitorInputs is { Count: > 0 }) extras.Add($"{p.MonitorInputs.Count} input switch{(p.MonitorInputs.Count > 1 ? "es" : "")}");
         if (p.AutoApplyWhenConnected) extras.Add("applies when its screens are plugged in");
         if (extras.Count > 0)
         {
@@ -349,6 +352,52 @@ public partial class MainWindow : Window
             tb.Items.Add(mi);
         }
         menu.Items.Add(tb);
+
+        // HDR preset with this profile
+        var hp = new MenuItem { Header = "HDR preset", Icon = new TextBlock { Text = Osd.Hdr, FontFamily = (FontFamily)FindResource("IconFont") } };
+        void HdrPresetItem(string label, string? val)
+        {
+            var mi = new MenuItem { Header = label, IsCheckable = true, IsChecked = p.HdrPreset == val };
+            mi.Click += (_, _) => { p.HdrPreset = val; App.Current2.NotifyProfilesChanged(); };
+            hp.Items.Add(mi);
+        }
+        HdrPresetItem("Don't change", null);
+        foreach (var pr in Core.HdrTuning.HdrPresets.BuiltIn.Concat(S.HdrPresets)) HdrPresetItem(pr.Name, pr.Name);
+        menu.Items.Add(hp);
+
+        // SDR white brightness with this profile
+        var swMenu = new MenuItem { Header = "SDR white (HDR desktop)", Icon = new TextBlock { Text = Osd.Brightness, FontFamily = (FontFamily)FindResource("IconFont") } };
+        foreach (var (label, val) in new[] { ("Don't change", (int?)null), ("100 nits (dark room)", 100), ("140 nits", 140), ("200 nits (office)", 200), ("280 nits (bright room)", 280) })
+        {
+            var mi = new MenuItem { Header = label, IsCheckable = true, IsChecked = p.SdrWhiteNits == val };
+            mi.Click += (_, _) => { p.SdrWhiteNits = val; App.Current2.NotifyProfilesChanged(); };
+            swMenu.Items.Add(mi);
+        }
+        menu.Items.Add(swMenu);
+
+        // Monitor DDC/CI input switching with this profile
+        var ddcWithInputs = Ddc.Cached.Where(m => m.Inputs.Count > 0).ToList();
+        if (ddcWithInputs.Count > 0)
+        {
+            var inp = new MenuItem { Header = "Monitor input (DDC/CI)", Icon = new TextBlock { Text = Osd.Display, FontFamily = (FontFamily)FindResource("IconFont") } };
+            foreach (var dm in ddcWithInputs)
+            {
+                var sub = new MenuItem { Header = dm.Name };
+                p.MonitorInputs.TryGetValue(dm.DevicePath, out int curCode);
+                bool hasCode = p.MonitorInputs.ContainsKey(dm.DevicePath);
+                var none = new MenuItem { Header = "Don't change", IsCheckable = true, IsChecked = !hasCode };
+                none.Click += (_, _) => { p.MonitorInputs.Remove(dm.DevicePath); App.Current2.NotifyProfilesChanged(); };
+                sub.Items.Add(none);
+                foreach (var code in dm.Inputs)
+                {
+                    var mi = new MenuItem { Header = Ddc.InputName(code), IsCheckable = true, IsChecked = hasCode && curCode == code };
+                    mi.Click += (_, _) => { p.MonitorInputs[dm.DevicePath] = code; App.Current2.NotifyProfilesChanged(); };
+                    sub.Items.Add(mi);
+                }
+                inp.Items.Add(sub);
+            }
+            menu.Items.Add(inp);
+        }
         menu.Items.Add(new Separator());
         Item("Move up", "", () => Move(index, -1), index > 0);
         Item("Move down", "", () => Move(index, 1), index < S.Profiles.Count - 1);

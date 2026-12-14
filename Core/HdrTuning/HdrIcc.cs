@@ -3,11 +3,13 @@ using System.Text;
 
 namespace ScreenShift.Core.HdrTuning;
 
-/// <summary>The parts of an HDR calibration profile that matter here.</summary>
+/// <summary>The parts of an HDR/SDR MHC2 calibration profile that matter here.</summary>
 public sealed class HdrProfileData
 {
     public double MinNits, PeakNits, FullFrameNits;
     public double[] Matrix = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    /// <summary>4th column (translation offset) of the MHC2 3x4 matrix, preserved from any base profile.</summary>
+    public double[] MatrixOffset = [0, 0, 0];
     /// <summary>Red, green, blue tables (0..1). Null = no change.</summary>
     public double[][]? Luts;
     /// <summary>Colorant, white point and adaptation tags, copied as they are.</summary>
@@ -50,7 +52,14 @@ public static class HdrIcc
             var p = new HdrProfileData { MinNits = S15(m, 12), PeakNits = S15(m, 16) };
             if (tags.TryGetValue("lumi", out var lt)) p.FullFrameNits = S15(d, lt.Offset + 12);
             int mo = U32(m, 20), count = U32(m, 8);
-            if (mo > 0) for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) p.Matrix[r * 3 + c] = S15(m, mo + 16 * r + 4 * c);
+            if (mo > 0)
+            {
+                for (int r = 0; r < 3; r++)
+                {
+                    for (int c = 0; c < 3; c++) p.Matrix[r * 3 + c] = S15(m, mo + 16 * r + 4 * c);
+                    p.MatrixOffset[r] = S15(m, mo + 16 * r + 12);
+                }
+            }
             if (count is >= 2 and <= 4096)
             {
                 var luts = new double[3][];
@@ -67,6 +76,44 @@ public static class HdrIcc
             return p;
         }
         catch (Exception ex) when (ex is ArgumentOutOfRangeException or IndexOutOfRangeException) { return null; }
+    }
+
+    static readonly double[] SrgbPrimaries = [0.640, 0.330, 0.300, 0.600, 0.150, 0.060, 0.3127, 0.3290];
+
+    /// <summary>Linear RGB-to-CIE-XYZ matrix for primaries (rx,ry,gx,gy,bx,by,wx,wy), normalized so [1,1,1] maps to the white point.</summary>
+    public static double[] PrimariesToXyz(double[] xy)
+    {
+        static double[] Xyz(double x, double y) => [x / y, 1, (1 - x - y) / y];
+        var r = Xyz(xy[0], xy[1]); var g = Xyz(xy[2], xy[3]); var b = Xyz(xy[4], xy[5]); var w = Xyz(xy[6], xy[7]);
+        double[] prim = [r[0], g[0], b[0], r[1], g[1], b[1], r[2], g[2], b[2]];
+        var s = Apply(HdrCurve.Invert(prim), w);
+        return
+        [
+            r[0] * s[0], g[0] * s[1], b[0] * s[2],
+            r[1] * s[0], g[1] * s[1], b[1] * s[2],
+            r[2] * s[0], g[2] * s[1], b[2] * s[2],
+        ];
+    }
+
+    /// <summary>Ratio of the screen's CIE xy gamut triangle area to sRGB (e.g. 1.0 = sRGB, ~1.35 = DCI-P3, ~1.6 = QD-OLED).</summary>
+    public static double GamutAreaRatio(double[] xy)
+    {
+        static double Area(double[] p) => Math.Abs((p[0] * (p[3] - p[5]) + p[2] * (p[5] - p[1]) + p[4] * (p[1] - p[3])) * 0.5);
+        double s = Area(SrgbPrimaries);
+        return s > 0 ? Area(xy) / s : 1.0;
+    }
+
+    /// <summary>
+    /// SDR MHC2 XYZ-to-XYZ matrix that clamps a wide-gamut panel's native primaries down to sRGB,
+    /// keeping D65 white neutral (uses the panel's primaries with D65 white).
+    /// </summary>
+    public static double[] SrgbClampMatrix(double[] xy)
+    {
+        // Use panel RGB primaries with D65 white so white balance isn't shifted by inaccurate EDID white points.
+        double[] panelD65 = [xy[0], xy[1], xy[2], xy[3], xy[4], xy[5], 0.3127, 0.3290];
+        var mSrgb = PrimariesToXyz(SrgbPrimaries);
+        var mDisp = PrimariesToXyz(panelD65);
+        return HdrCurve.Multiply(mSrgb, HdrCurve.Invert(mDisp));
     }
 
     /// <summary>Colour tags for a screen's primaries (red, green, blue, white as xy), adapted to D50 as ICC wants.</summary>
@@ -124,7 +171,11 @@ public static class HdrIcc
         Put(mhc, 8, count);
         PutS15(mhc, 12, p.MinNits); PutS15(mhc, 16, p.PeakNits);
         Put(mhc, 20, 36);
-        for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) PutS15(mhc, 36 + 16 * r + 4 * c, p.Matrix[r * 3 + c]);
+        for (int r = 0; r < 3; r++)
+        {
+            for (int c = 0; c < 3; c++) PutS15(mhc, 36 + 16 * r + 4 * c, p.Matrix[r * 3 + c]);
+            PutS15(mhc, 36 + 16 * r + 12, p.MatrixOffset[r]);
+        }
         for (int c = 0; c < 3; c++)
         {
             int o = 84 + c * lutSize;
@@ -141,7 +192,7 @@ public static class HdrIcc
         var tags = new List<(string Sig, byte[] Data)>
         {
             ("desc", TextTag(description)), ("cprt", TextTag("Made by ScreenShift")),
-            ("rTRC", curve), ("gTRC", curve), ("bTRC", curve), ("lumi", XyzTag([p.FullFrameNits, p.FullFrameNits, p.FullFrameNits])),
+            ("rTRC", curve), ("gTRC", curve), ("bTRC", curve), ("lumi", XyzTag([0, p.FullFrameNits, 0])),
         };
         tags.AddRange(ColorTagNames.Where(p.ColorTags.ContainsKey).Select(t => (t, p.ColorTags[t])));
         tags.Add(("MHC2", mhc));
